@@ -263,6 +263,81 @@
       </div>
     </div>
 
+    <!-- A-E03 原生通知栏推送与深链定位诊断卡片（原生端或开发测试可见） -->
+    <div v-if="showNativeTools" class="cl-card rounded-2xl p-6 space-y-4">
+      <div class="flex items-center justify-between flex-wrap gap-2 border-b cl-border-soft pb-3">
+        <div class="flex items-center space-x-2">
+          <Smartphone class="w-4 h-4 cl-accent-text" />
+          <h3 class="text-sm font-semibold cl-text">📱 测试原生通知栏推送与深链定位</h3>
+        </div>
+        <span class="px-2.5 py-0.5 rounded-full text-[11px] font-medium cl-subtle cl-text-secondary border cl-border-soft">
+          {{ runtimeEnvLabel }}
+        </span>
+      </div>
+
+      <div class="text-xs cl-text-muted space-y-1">
+        <div>当前接口地址：<span class="font-mono cl-text-secondary">{{ currentApiBaseUrl || '未配置' }}</span></div>
+        <div v-if="nativeBridgeAvailable">
+          系统通知权限：
+          <span :class="nativeNotifGranted ? 'text-emerald-600 dark:text-emerald-300 font-semibold' : 'text-amber-600 dark:text-amber-300 font-semibold'">
+            {{ nativeNotifGranted ? '已授权' : '未授权（点击下方按钮将自动申请）' }}
+          </span>
+        </div>
+      </div>
+
+      <div>
+        <label class="block text-xs font-medium cl-text-secondary mb-1">
+          指定深链定位笔记 ID（留空则自动匹配当前最新第一条笔记）
+        </label>
+        <input
+          v-model="deepLinkTargetInput"
+          type="text"
+          placeholder="留空自动获取第一条笔记 ID，或手动粘贴 note_id"
+          class="w-full px-3.5 py-2 cl-input rounded-xl text-xs outline-none font-mono"
+        />
+      </div>
+
+      <div
+        v-if="nativeTestFeedback"
+        class="px-3.5 py-2.5 rounded-xl text-xs border"
+        :class="
+          nativeTestFeedback.type === 'ok'
+            ? 'bg-emerald-500/10 border-emerald-500/30 text-emerald-700 dark:text-emerald-300'
+            : 'bg-amber-500/10 border-amber-500/30 text-amber-700 dark:text-amber-300'
+        "
+      >
+        {{ nativeTestFeedback.text }}
+      </div>
+
+      <div class="flex items-center flex-wrap gap-2">
+        <button
+          type="button"
+          @click="triggerNativeNotificationTest"
+          :disabled="triggeringNativeTest"
+          class="px-4 py-2 rounded-xl text-xs font-semibold bg-brand-600 hover:bg-brand-700 disabled:opacity-50 text-white shadow-sm transition-colors"
+        >
+          {{ triggeringNativeTest ? '处理中...' : '📱 测试原生通知栏推送与深链定位' }}
+        </button>
+
+        <button
+          type="button"
+          @click="triggerDirectDeepLinkTest"
+          class="px-3.5 py-2 rounded-xl text-xs font-medium cl-subtle cl-text-secondary border cl-border hover:border-brand-400 transition-colors"
+        >
+          🔗 立即模拟深链跳转定位
+        </button>
+
+        <button
+          v-if="nativeBridgeAvailable && !nativeNotifGranted"
+          type="button"
+          @click="requestPermissionNow"
+          class="px-3.5 py-2 rounded-xl text-xs font-medium cl-subtle cl-text-secondary border cl-border hover:border-amber-400 transition-colors"
+        >
+          🔔 申请通知权限
+        </button>
+      </div>
+    </div>
+
     <!-- 管理员专属面板：多账号与配额管理 + 提示词工程 -->
     <template v-if="authStore.isAdmin">
       <AdminUsersPanel />
@@ -283,10 +358,22 @@
 
 <script setup lang="ts">
 import { computed, ref, onMounted } from 'vue';
-import { User, Bell, Sparkles, Palette } from 'lucide-vue-next';
+import { User, Bell, Sparkles, Palette, Smartphone } from 'lucide-vue-next';
 import { useAuthStore } from '../stores/auth';
+import { useNotesStore } from '../stores/notes';
 import { THEME_OPTIONS, useThemeStore } from '../stores/theme';
-import api, { getApiErrorMessage } from '../api/client';
+import api, {
+  getAndroidBuildEnv,
+  getApiErrorMessage,
+  isNativePlatform,
+  resolveApiBaseUrl,
+} from '../api/client';
+import {
+  hasNativeBridge,
+  hasNativeNotificationPermission,
+  requestNativeNotificationPermission,
+  showNativeNotification,
+} from '../utils/nativeBridge';
 import PromptTester from '../components/PromptTester.vue';
 import AdminUsersPanel from '../components/AdminUsersPanel.vue';
 
@@ -314,6 +401,7 @@ const COMMON_TIMEZONES = [
 ];
 
 const authStore = useAuthStore();
+const notesStore = useNotesStore();
 const themeStore = useThemeStore();
 
 const notifyChannel = ref<NotifyChannelId>('bark');
@@ -326,6 +414,25 @@ const savingSettings = ref(false);
 const testingNotify = ref(false);
 const settingsFeedback = ref<{ type: 'ok' | 'err'; text: string } | null>(null);
 const testNotifyFeedback = ref<{ type: 'ok' | 'err'; text: string } | null>(null);
+
+const nativeApp = isNativePlatform();
+const nativeBridgeAvailable = ref(hasNativeBridge());
+const nativeNotifGranted = ref(hasNativeNotificationPermission());
+const currentApiBaseUrl = ref(resolveApiBaseUrl());
+const deepLinkTargetInput = ref('');
+const triggeringNativeTest = ref(false);
+const nativeTestFeedback = ref<{ type: 'ok' | 'warn'; text: string } | null>(null);
+
+const showNativeTools = computed(() => {
+  return nativeApp || nativeBridgeAvailable.value || import.meta.env.DEV;
+});
+
+const runtimeEnvLabel = computed(() => {
+  const env = getAndroidBuildEnv();
+  if (env === 'release') return 'Android Release';
+  if (env === 'debug') return 'Android Debug';
+  return 'Web 开发测试';
+});
 
 const timezoneOptions = computed(() => {
   const list = [...COMMON_TIMEZONES];
@@ -352,6 +459,10 @@ function normalizeChannel(ch?: string): NotifyChannelId {
 }
 
 onMounted(async () => {
+  nativeBridgeAvailable.value = hasNativeBridge();
+  nativeNotifGranted.value = hasNativeNotificationPermission();
+  currentApiBaseUrl.value = resolveApiBaseUrl();
+
   await authStore.fetchMe();
   notifyChannel.value = normalizeChannel(authStore.notifyChannel);
   ntfyTopic.value = authStore.ntfyTopic;
@@ -359,6 +470,92 @@ onMounted(async () => {
   notifyEmail.value = authStore.notifyEmail;
   timezone.value = authStore.timezone || 'Asia/Shanghai';
 });
+
+async function resolveTestNoteTarget(): Promise<{ noteId: string; preview: string }> {
+  const manual = deepLinkTargetInput.value.trim();
+  if (manual) {
+    return { noteId: manual, preview: `目标笔记 ${manual}` };
+  }
+  if (notesStore.notes.length > 0) {
+    const first = notesStore.notes[0];
+    return {
+      noteId: first.id,
+      preview: (first.raw_content || first.polished_content || first.id).slice(0, 48),
+    };
+  }
+  try {
+    const res = await api.listNotes({ page: 1, limit: 1 });
+    const first = res.data.items?.[0];
+    if (first) {
+      return {
+        noteId: first.id,
+        preview: (first.raw_content || first.polished_content || first.id).slice(0, 48),
+      };
+    }
+  } catch {
+    // ignore offline list error
+  }
+  return { noteId: '', preview: '暂未检测到历史笔记，请先在首页创建一条笔记或输入指定 note_id' };
+}
+
+function requestPermissionNow() {
+  const granted = requestNativeNotificationPermission();
+  nativeNotifGranted.value = granted || hasNativeNotificationPermission();
+  nativeTestFeedback.value = nativeNotifGranted.value
+    ? { type: 'ok', text: '系统通知权限已就绪，现在可以发送原生通知测试' }
+    : { type: 'warn', text: '已向系统弹窗申请通知权限，请在系统提示中允许后重试' };
+}
+
+async function triggerNativeNotificationTest() {
+  if (triggeringNativeTest.value) return;
+  triggeringNativeTest.value = true;
+  nativeTestFeedback.value = null;
+  try {
+    const { noteId, preview } = await resolveTestNoteTarget();
+    if (!noteId) {
+      nativeTestFeedback.value = { type: 'warn', text: preview };
+      return;
+    }
+
+    const res = showNativeNotification(
+      'ChronoLog 原生提醒测试',
+      `点击直达定位笔记：${preview}`,
+      noteId
+    );
+    nativeNotifGranted.value = hasNativeNotificationPermission();
+
+    if (!res.supported) {
+      nativeTestFeedback.value = {
+        type: 'warn',
+        text: `当前为非 Android 原生容器，未注入 ChronoLogNative 桥接；可点击「立即模拟深链跳转定位」验证笔记 ${noteId} 的页面定位。`,
+      };
+      return;
+    }
+
+    if (res.sent) {
+      nativeTestFeedback.value = {
+        type: 'ok',
+        text: `已发送原生通知（目标笔记 ID: ${noteId}），请下拉通知栏点击测试深链跳转高亮！`,
+      };
+    } else {
+      nativeTestFeedback.value = {
+        type: 'warn',
+        text: '尚未获得系统通知权限，已主动发起权限申请；请在授权弹窗允许后再次触发（或自动补发）。',
+      };
+    }
+  } finally {
+    triggeringNativeTest.value = false;
+  }
+}
+
+async function triggerDirectDeepLinkTest() {
+  const { noteId, preview } = await resolveTestNoteTarget();
+  if (!noteId) {
+    nativeTestFeedback.value = { type: 'warn', text: preview };
+    return;
+  }
+  window.dispatchEvent(new CustomEvent('chronolog:deeplink', { detail: { noteId } }));
+}
 
 async function saveSettings() {
   if (savingSettings.value) return;

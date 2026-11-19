@@ -2,14 +2,81 @@
   <div class="min-h-screen flex flex-col relative z-10 transition-colors">
     <Navbar v-if="authStore.isAuthenticated" />
 
-    <div class="flex-1 pb-20 md:pb-8">
+    <div class="flex-1 cl-main-safe-pad">
       <router-view />
+    </div>
+
+    <!-- 移动端悬浮快捷操作 FAB 菜单遮罩 -->
+    <div
+      v-if="showMobileFab && fabMenuOpen"
+      @click="fabMenuOpen = false"
+      class="md:hidden fixed inset-0 z-30 bg-black/15 backdrop-blur-[1px]"
+    ></div>
+
+    <!-- 移动端悬浮快捷操作 FAB（登录态且非快录聚焦时展示） -->
+    <div
+      v-if="showMobileFab"
+      class="md:hidden fixed right-4 z-40 flex flex-col items-end gap-2.5"
+      style="bottom: calc(5.25rem + env(safe-area-inset-bottom, 0px))"
+    >
+      <!-- 扩展小菜单：🎲 盲盒 / 🎧 心流舱 -->
+      <transition
+        enter-active-class="transition duration-150 ease-out"
+        enter-from-class="opacity-0 translate-y-2 scale-95"
+        enter-to-class="opacity-100 translate-y-0 scale-100"
+        leave-active-class="transition duration-100 ease-in"
+        leave-from-class="opacity-100 translate-y-0 scale-100"
+        leave-to-class="opacity-0 translate-y-2 scale-95"
+      >
+        <div v-if="fabMenuOpen" class="flex flex-col items-end gap-2">
+          <button
+            type="button"
+            @click="openSerendipityFromFab"
+            class="px-3.5 py-2 rounded-2xl cl-card-solid border cl-border shadow-lg text-xs font-semibold cl-text flex items-center space-x-2 active:scale-95 transition-transform"
+          >
+            <span>🎲</span>
+            <span>记忆盲盒</span>
+          </button>
+
+          <button
+            type="button"
+            @click="openFocusPodFromFab"
+            class="px-3.5 py-2 rounded-2xl cl-card-solid border cl-border shadow-lg text-xs font-semibold cl-text flex items-center space-x-2 active:scale-95 transition-transform"
+          >
+            <span>🎧</span>
+            <span>心流专注舱</span>
+          </button>
+        </div>
+      </transition>
+
+      <!-- 主操作胶囊：小菜单开关 + 一键快录聚焦 -->
+      <div class="flex items-center gap-2">
+        <button
+          type="button"
+          @click="fabMenuOpen = !fabMenuOpen"
+          :title="fabMenuOpen ? '收起快捷菜单' : '打开盲盒与心流舱快捷菜单'"
+          class="w-11 h-11 rounded-2xl cl-card-solid border cl-border shadow-lg flex items-center justify-center cl-text hover:cl-accent-text active:scale-95 transition-all"
+        >
+          <X v-if="fabMenuOpen" class="w-4 h-4" />
+          <Sparkles v-else class="w-4 h-4 cl-accent-text" />
+        </button>
+
+        <button
+          type="button"
+          @click="jumpToQuickCapture"
+          title="回到首页顶部并聚焦快录框"
+          class="h-12 px-4 rounded-2xl bg-brand-600 hover:bg-brand-700 text-white shadow-xl shadow-brand-600/30 flex items-center space-x-1.5 font-semibold text-xs active:scale-95 transition-all"
+        >
+          <PenLine class="w-4 h-4" />
+          <span>快录</span>
+        </button>
+      </div>
     </div>
 
     <!-- 移动端底部专属导航栏 -->
     <nav
       v-if="authStore.isAuthenticated"
-      class="md:hidden fixed bottom-0 left-0 right-0 z-30 cl-nav border-t flex items-center justify-around py-2 px-1 safe-area-bottom shadow-lg"
+      class="md:hidden fixed bottom-0 left-0 right-0 z-30 cl-nav border-t flex items-center justify-around pt-2 px-1 safe-area-bottom shadow-lg"
     >
       <router-link
         to="/"
@@ -57,13 +124,108 @@
 </template>
 
 <script setup lang="ts">
-import { BookOpen, Calendar as CalendarIcon, Search, Settings } from 'lucide-vue-next';
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
+import { useRoute, useRouter } from 'vue-router';
+import {
+  BookOpen,
+  Calendar as CalendarIcon,
+  PenLine,
+  Search,
+  Settings,
+  Sparkles,
+  X,
+} from 'lucide-vue-next';
 import { useAuthStore } from './stores/auth';
+import { useUiStore } from './stores/ui';
+import { consumePendingDeepLinkNoteId } from './utils/nativeBridge';
 import Navbar from './components/Navbar.vue';
 import SerendipityModal from './components/SerendipityModal.vue';
 import InsightsModal from './components/InsightsModal.vue';
 import FocusPodModal from './components/FocusPodModal.vue';
 import ShareCardModal from './components/ShareCardModal.vue';
 
+const route = useRoute();
+const router = useRouter();
 const authStore = useAuthStore();
+const uiStore = useUiStore();
+
+const fabMenuOpen = ref(false);
+
+const hasOpenModal = computed(() => {
+  return (
+    uiStore.showSerendipity ||
+    uiStore.showInsights ||
+    uiStore.showFocusPod ||
+    Boolean(uiStore.shareCardNote)
+  );
+});
+
+const showMobileFab = computed(() => {
+  return (
+    authStore.isAuthenticated &&
+    !uiStore.isQuickCaptureFocused &&
+    !hasOpenModal.value &&
+    route.path !== '/login'
+  );
+});
+
+watch(
+  () => route.path,
+  () => {
+    fabMenuOpen.value = false;
+  }
+);
+
+async function jumpToQuickCapture() {
+  fabMenuOpen.value = false;
+  if (route.path !== '/') {
+    uiStore.requestFocusQuickCapture();
+    await router.push('/');
+    return;
+  }
+  window.scrollTo({ top: 0, behavior: 'smooth' });
+  await nextTick();
+  uiStore.requestFocusQuickCapture();
+}
+
+function openSerendipityFromFab() {
+  fabMenuOpen.value = false;
+  uiStore.openSerendipity();
+}
+
+function openFocusPodFromFab() {
+  fabMenuOpen.value = false;
+  uiStore.openFocusPod();
+}
+
+async function handleDeepLinkNoteId(rawNoteId: string) {
+  const noteId = (rawNoteId || '').trim();
+  if (!noteId) return;
+  // 同步排空原生层缓存，避免重复消费
+  consumePendingDeepLinkNoteId();
+  uiStore.triggerHighlightNote(noteId);
+  if (route.path !== '/' || route.query.note_id !== noteId) {
+    await router.push({ path: '/', query: { note_id: noteId } });
+  }
+}
+
+function onNativeDeepLinkEvent(event: Event) {
+  const custom = event as CustomEvent<{ noteId?: string }>;
+  const noteId = custom?.detail?.noteId || '';
+  if (noteId) {
+    void handleDeepLinkNoteId(noteId);
+  }
+}
+
+onMounted(() => {
+  window.addEventListener('chronolog:deeplink', onNativeDeepLinkEvent as EventListener);
+  const pending = consumePendingDeepLinkNoteId();
+  if (pending) {
+    void handleDeepLinkNoteId(pending);
+  }
+});
+
+onBeforeUnmount(() => {
+  window.removeEventListener('chronolog:deeplink', onNativeDeepLinkEvent as EventListener);
+});
 </script>

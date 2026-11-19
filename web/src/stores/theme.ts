@@ -1,4 +1,5 @@
 import { defineStore } from 'pinia';
+import { syncNativeStatusBar } from '../utils/nativeBridge';
 
 export type ThemeMode = 'aurora' | 'midnight' | 'parchment';
 
@@ -45,6 +46,7 @@ export function applyThemeToDom(theme: ThemeMode) {
   const root = document.documentElement;
   root.setAttribute('data-theme', theme);
   root.classList.toggle('dark', theme === 'midnight');
+  syncNativeStatusBar(theme);
 }
 
 function getInitialTheme(): ThemeMode {

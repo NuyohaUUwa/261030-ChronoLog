@@ -22,6 +22,8 @@
       <textarea
         ref="textareaRef"
         v-model="content"
+        @focus="uiStore.setQuickCaptureFocused(true)"
+        @blur="uiStore.setQuickCaptureFocused(false)"
         @keydown.ctrl.enter.prevent="handleSubmit"
         @keydown.meta.enter.prevent="handleSubmit"
         rows="3"
@@ -122,38 +124,80 @@
       </div>
     </div>
 
+    <!-- 提交失败与网络断连转存草稿箱提示 -->
     <div
       v-if="submitError"
-      class="mt-3 px-3 py-2 rounded-xl bg-red-500/10 border border-red-500/30 text-xs text-red-600 dark:text-red-300 flex items-center space-x-2"
+      class="mt-3 px-3.5 py-2.5 rounded-xl bg-red-500/10 border border-red-500/30 text-xs text-red-600 dark:text-red-300 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2"
     >
-      <AlertCircle class="w-4 h-4 shrink-0" />
-      <span>{{ submitError }}</span>
+      <div class="flex items-center space-x-2">
+        <AlertCircle class="w-4 h-4 shrink-0" />
+        <span>{{ submitError }}</span>
+      </div>
+      <button
+        v-if="lastSubmitNetworkError && content.trim()"
+        type="button"
+        @click="saveCurrentToOutbox"
+        class="self-start sm:self-auto shrink-0 px-3 py-1 rounded-lg bg-amber-600 hover:bg-amber-700 text-white text-[11px] font-semibold transition-colors shadow-sm"
+      >
+        📥 一键转入离线草稿箱
+      </button>
     </div>
 
-    <div class="mt-3 pt-2.5 border-t cl-border-soft flex items-center justify-between gap-3">
+    <!-- 存入离线草稿箱成功反馈 -->
+    <div
+      v-if="draftFeedback"
+      class="mt-3 px-3.5 py-2 rounded-xl bg-emerald-500/10 border border-emerald-500/30 text-xs text-emerald-700 dark:text-emerald-300"
+    >
+      {{ draftFeedback }}
+    </div>
+
+    <div class="mt-3 pt-2.5 border-t cl-border-soft flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2.5">
       <span class="text-[11px] cl-text-muted">
-        💡 提交后毫秒级落盘原稿，AI 异步抽取结构化标签与待办
+        <template v-if="hasLocalDraft">
+          🛡️ 内容已本地防丢暂存 · 切页或刷新不丢失
+        </template>
+        <template v-else>
+          💡 提交后毫秒级落盘原稿，AI 异步抽取结构化标签与待办
+        </template>
       </span>
 
-      <button
-        @click="handleSubmit"
-        :disabled="submitting || !content.trim()"
-        class="shrink-0 whitespace-nowrap px-4 py-2 rounded-xl text-sm font-medium bg-brand-600 hover:bg-brand-700 disabled:opacity-40 disabled:hover:bg-brand-600 text-white flex items-center space-x-1.5 shadow-sm transition-all"
-      >
-        <Send class="w-3.5 h-3.5" :class="{ 'animate-pulse': submitting }" />
-        <span>{{ submitting ? '保存中...' : isCapsule ? '封存寄出' : '快速记下' }}</span>
-      </button>
+      <div class="flex items-center justify-end gap-2 shrink-0">
+        <button
+          type="button"
+          @click="saveCurrentToOutbox"
+          :disabled="submitting || !content.trim()"
+          class="whitespace-nowrap px-3 py-2 rounded-xl text-xs font-medium cl-subtle cl-text-secondary border cl-border-soft hover:border-amber-400 disabled:opacity-40 transition-all"
+          title="将当前内容暂存至离线待发草稿箱"
+        >
+          📥 存入离线草稿箱
+        </button>
+
+        <button
+          @click="handleSubmit"
+          :disabled="submitting || !content.trim()"
+          class="whitespace-nowrap px-4 py-2 rounded-xl text-sm font-medium bg-brand-600 hover:bg-brand-700 disabled:opacity-40 disabled:hover:bg-brand-600 text-white flex items-center space-x-1.5 shadow-sm transition-all"
+        >
+          <Send class="w-3.5 h-3.5" :class="{ 'animate-pulse': submitting }" />
+          <span>{{ submitting ? '保存中...' : isCapsule ? '封存寄出' : '快速记下' }}</span>
+        </button>
+      </div>
     </div>
   </div>
 </template>
 
 <script setup lang="ts">
-import { computed, nextTick, ref, watch } from 'vue';
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { Send, AlertCircle, Wand2, Hourglass } from 'lucide-vue-next';
-import { getApiErrorMessage } from '../api/client';
+import { getApiErrorMessage, isNetworkError } from '../api/client';
+import { useAuthStore } from '../stores/auth';
 import { useNotesStore } from '../stores/notes';
 import { useUiStore } from '../stores/ui';
 import { MAGIC_TEMPLATES, MOOD_OPTIONS } from '../utils/moods';
+import {
+  clearComposerDraft,
+  loadComposerDraft,
+  saveComposerDraft,
+} from '../utils/offlineCache';
 
 const CAPSULE_PRESETS = [
   { days: 3, label: '3 天后' },
@@ -170,9 +214,20 @@ const capsulePreset = ref<3 | 7 | 30 | 'custom'>(7);
 const customUnlockInput = ref('');
 const submitting = ref(false);
 const submitError = ref('');
+const lastSubmitNetworkError = ref(false);
+const draftFeedback = ref('');
 
+const authStore = useAuthStore();
 const notesStore = useNotesStore();
 const uiStore = useUiStore();
+
+let draftSaveTimer: number | undefined;
+let feedbackTimer: number | undefined;
+let hydratingDraft = false;
+
+const hasLocalDraft = computed(() => {
+  return Boolean(content.value.trim() || selectedMood.value || isCapsule.value);
+});
 
 function toLocalDatetimeValue(d: Date): string {
   const pad = (n: number) => String(n).padStart(2, '0');
@@ -216,6 +271,120 @@ const formattedUnlockPreview = computed(() => {
   return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
 });
 
+function flushDraftToStorage() {
+  if (hydratingDraft || !authStore.email) return;
+  if (draftSaveTimer) {
+    clearTimeout(draftSaveTimer);
+    draftSaveTimer = undefined;
+  }
+  if (!content.value.trim() && !selectedMood.value && !isCapsule.value) {
+    clearComposerDraft(authStore.email);
+    return;
+  }
+  saveComposerDraft(authStore.email, {
+    rawContent: content.value,
+    mood: selectedMood.value,
+    isCapsule: isCapsule.value,
+    capsulePreset: capsulePreset.value,
+    customUnlockInput: customUnlockInput.value,
+    unlockAt: resolvedUnlockAtIso.value,
+    updatedAt: new Date().toISOString(),
+  });
+}
+
+function scheduleDraftSave() {
+  if (hydratingDraft || !authStore.email) return;
+  if (draftSaveTimer) {
+    clearTimeout(draftSaveTimer);
+  }
+  draftSaveTimer = window.setTimeout(() => {
+    draftSaveTimer = undefined;
+    flushDraftToStorage();
+  }, 300);
+}
+
+function restoreDraftForCurrentAccount() {
+  if (!authStore.email) return;
+  const saved = loadComposerDraft(authStore.email);
+  if (!saved) return;
+  hydratingDraft = true;
+  content.value = saved.rawContent;
+  selectedMood.value = saved.mood;
+  isCapsule.value = saved.isCapsule;
+  capsulePreset.value = saved.capsulePreset;
+  customUnlockInput.value = saved.customUnlockInput;
+  nextTick(() => {
+    hydratingDraft = false;
+  });
+}
+
+function resetComposerFields() {
+  if (draftSaveTimer) {
+    clearTimeout(draftSaveTimer);
+    draftSaveTimer = undefined;
+  }
+  hydratingDraft = true;
+  content.value = '';
+  selectedMood.value = '';
+  isCapsule.value = false;
+  customUnlockInput.value = '';
+  submitError.value = '';
+  lastSubmitNetworkError.value = false;
+  clearComposerDraft(authStore.email);
+  nextTick(() => {
+    hydratingDraft = false;
+  });
+}
+
+function showDraftNotice(msg: string) {
+  draftFeedback.value = msg;
+  if (feedbackTimer) {
+    clearTimeout(feedbackTimer);
+  }
+  feedbackTimer = window.setTimeout(() => {
+    draftFeedback.value = '';
+  }, 4000);
+}
+
+function handleVisibilityOrPageHide() {
+  flushDraftToStorage();
+}
+
+onMounted(() => {
+  restoreDraftForCurrentAccount();
+  window.addEventListener('pagehide', handleVisibilityOrPageHide);
+  window.addEventListener('beforeunload', handleVisibilityOrPageHide);
+  if (uiStore.consumePendingFocusCapture()) {
+    nextTick(() => {
+      cardRef.value?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      textareaRef.value?.focus();
+    });
+  }
+});
+
+onBeforeUnmount(() => {
+  flushDraftToStorage();
+  uiStore.setQuickCaptureFocused(false);
+  window.removeEventListener('pagehide', handleVisibilityOrPageHide);
+  window.removeEventListener('beforeunload', handleVisibilityOrPageHide);
+  if (feedbackTimer) {
+    clearTimeout(feedbackTimer);
+  }
+});
+
+watch(
+  () => authStore.email,
+  (nextEmail, prevEmail) => {
+    if (nextEmail && nextEmail !== prevEmail) {
+      restoreDraftForCurrentAccount();
+    }
+  }
+);
+
+watch([content, selectedMood, isCapsule, capsulePreset, customUnlockInput], () => {
+  scheduleDraftSave();
+});
+
 function applyTemplate(tplText: string) {
   if (!content.value.trim()) {
     content.value = tplText;
@@ -242,11 +411,43 @@ watch(
   }
 );
 
+watch(
+  () => uiStore.focusCaptureNonce,
+  () => {
+    uiStore.consumePendingFocusCapture();
+    nextTick(() => {
+      cardRef.value?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      textareaRef.value?.focus();
+    });
+  }
+);
+
+function saveCurrentToOutbox() {
+  if (!content.value.trim() || submitting.value) return;
+  if (isCapsule.value && !resolvedUnlockAtIso.value) {
+    submitError.value = '请选择有效的时光胶囊解锁时间';
+    lastSubmitNetworkError.value = false;
+    return;
+  }
+
+  const saved = notesStore.saveToOutbox({
+    rawContent: content.value,
+    mood: selectedMood.value || undefined,
+    unlockAt: isCapsule.value ? resolvedUnlockAtIso.value : undefined,
+  });
+
+  if (saved) {
+    resetComposerFields();
+    showDraftNotice('📥 已存入离线草稿箱，恢复联网后可一键同步上云');
+  }
+}
+
 async function handleSubmit() {
   if (!content.value.trim() || submitting.value) return;
 
   if (isCapsule.value && !resolvedUnlockAtIso.value) {
     submitError.value = '请选择有效的时光胶囊解锁时间';
+    lastSubmitNetworkError.value = false;
     return;
   }
 
@@ -258,13 +459,14 @@ async function handleSubmit() {
 
   submitting.value = true;
   submitError.value = '';
+  lastSubmitNetworkError.value = false;
+  draftFeedback.value = '';
   try {
     await notesStore.createNote(textToSave, options);
-    content.value = '';
-    selectedMood.value = '';
-    isCapsule.value = false;
+    resetComposerFields();
   } catch (err) {
     submitError.value = getApiErrorMessage(err, '保存笔记失败，请检查网络或后端服务');
+    lastSubmitNetworkError.value = isNetworkError(err);
     console.error(err);
   } finally {
     submitting.value = false;

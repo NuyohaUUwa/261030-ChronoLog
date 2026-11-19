@@ -312,3 +312,22 @@ select.cl-input option {
   -ms-overflow-style: none;
   scrollbar-width: none;
 }
+
+/* 移动端安全区避让（刘海屏 / 状态栏 / 底部手势导航条） */
+.safe-area-top {
+  padding-top: env(safe-area-inset-top, 0px);
+}
+
+.safe-area-bottom {
+  padding-bottom: calc(0.5rem + env(safe-area-inset-bottom, 0px));
+}
+
+.cl-main-safe-pad {
+  padding-bottom: calc(5.5rem + env(safe-area-inset-bottom, 0px));
+}
+
+@media (min-width: 768px) {
+  .cl-main-safe-pad {
+    padding-bottom: 2rem;
+  }
+}

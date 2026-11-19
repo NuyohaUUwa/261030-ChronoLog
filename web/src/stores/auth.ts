@@ -104,6 +104,7 @@ export const useAuthStore = defineStore('auth', {
       this.token = data.token;
       localStorage.setItem('token', data.token);
       this.syncUserFields(data);
+      useNotesStore().loadOutbox();
     },
     applySettings(data: {
       ntfy_topic: string;
@@ -133,6 +134,7 @@ export const useAuthStore = defineStore('auth', {
       }
     },
     clearLocalAuth() {
+      // 仅清理当前会话凭证与内存状态，保留按账号隔离的本地离线缓存与未发草稿箱
       this.token = '';
       this.email = '';
       this.isAdmin = false;

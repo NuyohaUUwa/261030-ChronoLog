@@ -1,7 +1,10 @@
 <template>
-  <div class="min-h-screen flex items-center justify-center p-4 relative">
+  <div class="min-h-screen flex items-center justify-center p-4 safe-area-top safe-area-bottom relative">
     <!-- 右上角主题快速预览切换 -->
-    <div class="fixed top-4 right-4 flex items-center rounded-xl cl-card p-1 shadow-sm">
+    <div
+      class="fixed right-4 flex items-center rounded-xl cl-card p-1 shadow-sm"
+      style="top: calc(1rem + env(safe-area-inset-top, 0px))"
+    >
       <button
         v-for="opt in THEME_OPTIONS"
         :key="opt.id"

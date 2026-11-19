@@ -74,6 +74,15 @@ export function isNativePlatform(): boolean {
   return Capacitor.isNativePlatform();
 }
 
+export function getAndroidBuildEnv(): 'release' | 'debug' | 'web' {
+  if (!Capacitor.isNativePlatform()) {
+    return 'web';
+  }
+  const isReleaseMode =
+    import.meta.env.MODE === 'android-release' || import.meta.env.VITE_ANDROID_ENV === 'release';
+  return isReleaseMode ? 'release' : 'debug';
+}
+
 export const API_BASE_URL = resolveApiBaseUrl();
 
 export function isNetworkError(err: unknown): boolean {

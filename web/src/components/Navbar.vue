@@ -1,5 +1,5 @@
 <template>
-  <header class="sticky top-0 z-30 cl-nav border-b transition-colors">
+  <header class="sticky top-0 z-30 cl-nav border-b transition-colors safe-area-top">
     <div class="max-w-7xl mx-auto px-4 h-16 flex items-center justify-between gap-2">
       <!-- 品牌 Logo -->
       <router-link to="/" class="flex items-center space-x-2 group shrink-0">

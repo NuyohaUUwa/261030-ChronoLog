@@ -51,15 +51,17 @@
             <span>{{ rem.title }} · {{ formatRemindTime(rem.remind_at) }}</span>
             <button
               @click.stop="handleCompleteReminder(rem.id)"
-              title="点击标记完成"
-              class="ml-0.5 opacity-70 hover:opacity-100 hover:text-emerald-600 dark:hover:text-emerald-300 transition-colors"
+              :disabled="isReadOnly"
+              :title="isReadOnly ? '离线只读模式下暂不可修改' : '点击标记完成'"
+              class="ml-0.5 opacity-70 hover:opacity-100 hover:text-emerald-600 dark:hover:text-emerald-300 disabled:opacity-35 disabled:cursor-not-allowed transition-colors"
             >
               <CheckCircle class="w-3.5 h-3.5" />
             </button>
             <button
               @click.stop="handleCancelReminder(rem.id)"
-              title="点击取消待办"
-              class="opacity-70 hover:opacity-100 hover:text-red-500 transition-colors"
+              :disabled="isReadOnly"
+              :title="isReadOnly ? '离线只读模式下暂不可修改' : '点击取消待办'"
+              class="opacity-70 hover:opacity-100 hover:text-red-500 disabled:opacity-35 disabled:cursor-not-allowed transition-colors"
             >
               <XCircle class="w-3.5 h-3.5" />
             </button>
@@ -79,8 +81,9 @@
             <span class="line-through">{{ rem.title }}</span>
             <button
               @click.stop="handleReopenReminder(rem.id)"
-              title="点击恢复为未完成"
-              class="ml-1 opacity-75 hover:opacity-100 hover:cl-accent-text transition-colors flex items-center"
+              :disabled="isReadOnly"
+              :title="isReadOnly ? '离线只读模式下暂不可修改' : '点击恢复为未完成'"
+              class="ml-1 opacity-75 hover:opacity-100 hover:cl-accent-text disabled:opacity-35 disabled:cursor-not-allowed transition-colors flex items-center"
             >
               <RotateCcw class="w-3 h-3" />
             </button>
@@ -93,8 +96,9 @@
             <span class="line-through">{{ rem.title }} (已取消)</span>
             <button
               @click.stop="handleReopenReminder(rem.id)"
-              title="点击恢复为未完成"
-              class="ml-1 opacity-75 hover:opacity-100 hover:cl-accent-text transition-colors flex items-center"
+              :disabled="isReadOnly"
+              :title="isReadOnly ? '离线只读模式下暂不可修改' : '点击恢复为未完成'"
+              class="ml-1 opacity-75 hover:opacity-100 hover:cl-accent-text disabled:opacity-35 disabled:cursor-not-allowed transition-colors flex items-center"
             >
               <RotateCcw class="w-3 h-3" />
             </button>
@@ -128,8 +132,9 @@
         <button
           v-if="!isEditing && !isLocked"
           @click.stop="startEdit"
-          title="二次编辑正文与标签"
-          class="p-1.5 cl-text-muted hover:cl-accent-text rounded-lg hover:bg-slate-200/50 dark:hover:bg-slate-700/50 transition-colors"
+          :disabled="isReadOnly"
+          :title="isReadOnly ? '离线只读模式下暂不可编辑' : '二次编辑正文与标签'"
+          class="p-1.5 cl-text-muted hover:cl-accent-text rounded-lg hover:bg-slate-200/50 dark:hover:bg-slate-700/50 disabled:opacity-35 disabled:cursor-not-allowed transition-colors"
         >
           <Pencil class="w-3.5 h-3.5" />
         </button>
@@ -137,8 +142,9 @@
         <!-- 删除操作 -->
         <button
           @click.stop="handleDelete"
-          title="删除笔记"
-          class="p-1.5 cl-text-muted hover:text-red-500 rounded-lg hover:bg-red-500/10 transition-colors"
+          :disabled="isReadOnly"
+          :title="isReadOnly ? '离线只读模式下暂不可删除' : '删除笔记'"
+          class="p-1.5 cl-text-muted hover:text-red-500 rounded-lg hover:bg-red-500/10 disabled:opacity-35 disabled:cursor-not-allowed transition-colors"
         >
           <Trash2 class="w-3.5 h-3.5" />
         </button>
@@ -245,10 +251,16 @@
           <button
             type="button"
             @click="startUnsealConfirm"
-            :disabled="note.processing_status === 'processing'"
+            :disabled="isReadOnly || note.processing_status === 'processing'"
             class="px-3.5 py-1.5 rounded-xl text-xs font-medium bg-amber-500/20 hover:bg-amber-500/30 disabled:opacity-50 disabled:cursor-not-allowed text-amber-800 dark:text-amber-200 border border-amber-500/40 transition-all"
           >
-            {{ note.processing_status === 'processing' ? '初始化同步中...' : '提前拆封胶囊' }}
+            {{
+              isReadOnly
+                ? '离线只读模式暂不可拆封'
+                : note.processing_status === 'processing'
+                  ? '初始化同步中...'
+                  : '提前拆封胶囊'
+            }}
           </button>
         </div>
 
@@ -385,6 +397,7 @@ const props = defineProps<{
 
 const notesStore = useNotesStore();
 const uiStore = useUiStore();
+const isReadOnly = computed(() => notesStore.offlineMode);
 
 const showRaw = ref(false);
 const copied = ref(false);
@@ -436,7 +449,7 @@ const unsealing = ref(false);
 const unsealError = ref('');
 
 function startUnsealConfirm() {
-  if (props.note.processing_status === 'processing') return;
+  if (isReadOnly.value || props.note.processing_status === 'processing') return;
   unsealError.value = '';
   confirmUnseal.value = true;
 }
@@ -488,6 +501,7 @@ const saving = ref(false);
 const editError = ref('');
 
 function startEdit() {
+  if (isReadOnly.value) return;
   editContent.value = props.note.polished_content || props.note.raw_content;
   editTagsStr.value = (props.note.tags || []).join(', ');
   editMood.value = props.note.mood || '';
@@ -604,14 +618,17 @@ function handleTagClick(tag: string) {
 }
 
 function handleCompleteReminder(remId: string) {
+  if (isReadOnly.value) return;
   notesStore.completeReminder(props.note.id, remId);
 }
 
 function handleCancelReminder(remId: string) {
+  if (isReadOnly.value) return;
   notesStore.cancelReminder(props.note.id, remId);
 }
 
 function handleReopenReminder(remId: string) {
+  if (isReadOnly.value) return;
   notesStore.reopenReminder(props.note.id, remId);
 }
 
@@ -624,12 +641,14 @@ function openFocusForReminder(remId: string, title: string) {
 }
 
 function handleDelete() {
+  if (isReadOnly.value) return;
   if (confirm('确认删除这条笔记吗？')) {
     notesStore.deleteNote(props.note.id);
   }
 }
 
 function handleRetry() {
+  if (isReadOnly.value) return;
   notesStore.retryNote(props.note.id);
 }
 </script>

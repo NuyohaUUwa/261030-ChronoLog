@@ -17,6 +17,10 @@ export const useUiStore = defineStore('ui', {
     captureDraft: '',
     captureDraftNonce: 0,
     highlightNoteId: '',
+    highlightNonce: 0,
+    isQuickCaptureFocused: false,
+    focusCaptureNonce: 0,
+    pendingFocusCapture: false,
   }),
   actions: {
     openSerendipity() {
@@ -50,9 +54,22 @@ export const useUiStore = defineStore('ui', {
     },
     triggerHighlightNote(noteId: string) {
       this.highlightNoteId = noteId;
+      this.highlightNonce++;
     },
     clearHighlightNote() {
       this.highlightNoteId = '';
+    },
+    setQuickCaptureFocused(focused: boolean) {
+      this.isQuickCaptureFocused = focused;
+    },
+    requestFocusQuickCapture() {
+      this.pendingFocusCapture = true;
+      this.focusCaptureNonce++;
+    },
+    consumePendingFocusCapture(): boolean {
+      const pending = this.pendingFocusCapture;
+      this.pendingFocusCapture = false;
+      return pending;
     },
     resetState() {
       this.showSerendipity = false;
@@ -63,6 +80,10 @@ export const useUiStore = defineStore('ui', {
       this.captureDraft = '';
       this.captureDraftNonce = 0;
       this.highlightNoteId = '';
+      this.highlightNonce = 0;
+      this.isQuickCaptureFocused = false;
+      this.focusCaptureNonce = 0;
+      this.pendingFocusCapture = false;
     },
   },
 });

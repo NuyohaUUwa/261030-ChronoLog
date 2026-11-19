@@ -2,11 +2,20 @@ import { defineStore } from 'pinia';
 import api, {
   CreateNoteOptions,
   getApiErrorMessage,
+  isNetworkError,
   Note,
   UpdateNotePayload,
 } from '../api/client';
 import { useCalendarStore } from './calendar';
 import { useAuthStore } from './auth';
+import {
+  enqueueOutboxDraft,
+  loadOfflineCache,
+  loadOutboxDrafts,
+  OutboxDraft,
+  removeOutboxDraftById,
+  updateOfflineCache,
+} from '../utils/offlineCache';
 
 export const useNotesStore = defineStore('notes', {
   state: () => ({
@@ -23,16 +32,97 @@ export const useNotesStore = defineStore('notes', {
     requestId: 0,
     selectedNote: null as Note | null,
     pollingMap: {} as Record<string, number>,
+    offlineMode: false,
+    offlineCachedAt: '',
+    outboxDrafts: [] as OutboxDraft[],
+    syncingOutbox: false,
+    outboxSyncError: '',
+    outboxSyncNotice: '',
   }),
   actions: {
+    loadOutbox() {
+      const email = useAuthStore().email;
+      this.outboxDrafts = email ? loadOutboxDrafts(email) : [];
+    },
+
+    saveToOutbox(input: { rawContent: string; mood?: string; unlockAt?: string }): OutboxDraft | null {
+      const email = useAuthStore().email;
+      const saved = enqueueOutboxDraft(email, input);
+      this.loadOutbox();
+      this.outboxSyncError = '';
+      this.outboxSyncNotice = '';
+      return saved;
+    },
+
+    deleteOutboxDraft(localId: string) {
+      const email = useAuthStore().email;
+      this.outboxDrafts = removeOutboxDraftById(email, localId);
+      if (this.outboxDrafts.length === 0) {
+        this.outboxSyncError = '';
+      }
+    },
+
+    clearOutboxNotices() {
+      this.outboxSyncError = '';
+      this.outboxSyncNotice = '';
+    },
+
+    async syncOutboxDrafts() {
+      if (this.syncingOutbox || this.outboxDrafts.length === 0) return;
+      this.syncingOutbox = true;
+      this.outboxSyncError = '';
+      this.outboxSyncNotice = '';
+
+      // 按创建时间先后顺序重发，确保服务端记录顺序自然
+      const queue = [...this.outboxDrafts].reverse();
+      let syncedCount = 0;
+
+      try {
+        for (const draft of queue) {
+          try {
+            await this.createNote(draft.rawContent, {
+              mood: draft.mood || undefined,
+              unlock_at: draft.unlockAt || undefined,
+            });
+            this.deleteOutboxDraft(draft.localId);
+            syncedCount++;
+          } catch (err: unknown) {
+            this.outboxSyncError = getApiErrorMessage(err, '同步离线草稿失败，请检查网络连接');
+            break;
+          }
+        }
+
+        if (syncedCount > 0) {
+          this.offlineMode = false;
+          this.offlineCachedAt = '';
+          this.errorMessage = '';
+          if (!this.selectedDate && !this.selectedTag && !this.searchKeyword) {
+            await this.fetchNotes(true);
+          }
+          if (this.outboxDrafts.length === 0) {
+            this.outboxSyncNotice = `已将 ${syncedCount} 条离线草稿全部同步上云`;
+          } else {
+            this.outboxSyncNotice = `已同步 ${syncedCount} 条草稿，仍有 ${this.outboxDrafts.length} 条待同步`;
+          }
+        }
+      } finally {
+        this.syncingOutbox = false;
+      }
+    },
+
     async fetchNotes(resetPage = true) {
       const requestId = ++this.requestId;
       this.lastFailedMore = false;
       if (resetPage) {
         this.page = 1;
       }
+      const isUnfilteredFirstPage =
+        !this.selectedDate && !this.selectedTag && !this.searchKeyword && this.page === 1;
       this.loading = true;
       this.errorMessage = '';
+      const email = useAuthStore().email;
+      this.loadOutbox();
+
       try {
         const res = await api.listNotes({
           date: this.selectedDate || undefined,
@@ -44,6 +134,15 @@ export const useNotesStore = defineStore('notes', {
         if (requestId !== this.requestId) return;
         this.notes = res.data.items || [];
         this.total = res.data.total || 0;
+        this.offlineMode = false;
+        this.offlineCachedAt = '';
+
+        if (isUnfilteredFirstPage) {
+          updateOfflineCache(email, {
+            notes: this.notes,
+            notesTotal: this.total,
+          });
+        }
 
         for (const note of this.notes) {
           if (note.processing_status === 'processing') {
@@ -54,6 +153,16 @@ export const useNotesStore = defineStore('notes', {
         if (requestId !== this.requestId) return;
         console.error('获取笔记列表失败:', err);
         this.errorMessage = getApiErrorMessage(err, '加载笔记列表失败，请检查网络或后端服务');
+
+        if (isUnfilteredFirstPage && isNetworkError(err)) {
+          const cached = loadOfflineCache(email);
+          if (cached && Array.isArray(cached.notes)) {
+            this.notes = cached.notes;
+            this.total = typeof cached.notesTotal === 'number' ? cached.notesTotal : cached.notes.length;
+            this.offlineMode = true;
+            this.offlineCachedAt = cached.cachedAt;
+          }
+        }
       } finally {
         if (requestId === this.requestId) this.loading = false;
       }
@@ -66,6 +175,7 @@ export const useNotesStore = defineStore('notes', {
       this.errorMessage = '';
       this.lastFailedMore = false;
       this.loading = true;
+      const email = useAuthStore().email;
       try {
         const res = await api.listNotes({
           date: this.selectedDate || undefined,
@@ -86,6 +196,15 @@ export const useNotesStore = defineStore('notes', {
         }
         this.total = res.data.total || 0;
         this.page = targetPage;
+        this.offlineMode = false;
+        this.offlineCachedAt = '';
+
+        if (!this.selectedDate && !this.selectedTag && !this.searchKeyword) {
+          updateOfflineCache(email, {
+            notes: this.notes,
+            notesTotal: this.total,
+          });
+        }
       } catch (err: unknown) {
         if (requestId !== this.requestId) return;
         this.lastFailedMore = true;
@@ -116,6 +235,9 @@ export const useNotesStore = defineStore('notes', {
         unlock_at: options?.unlock_at || undefined,
         mood: options?.mood || undefined,
       };
+      this.offlineMode = false;
+      this.offlineCachedAt = '';
+      this.errorMessage = '';
       this.notes.unshift(optimisticNote);
       this.total++;
       this.startPollingNote(newId);
@@ -157,6 +279,12 @@ export const useNotesStore = defineStore('notes', {
             const calendarStore = useCalendarStore();
             calendarStore.refreshAllLinkedStats();
             useAuthStore().fetchMe();
+            if (!this.selectedDate && !this.selectedTag && !this.searchKeyword) {
+              updateOfflineCache(useAuthStore().email, {
+                notes: this.notes,
+                notesTotal: this.total,
+              });
+            }
           }
         } catch {
           if (this.pollingMap[noteId] === timer) {
@@ -211,6 +339,12 @@ export const useNotesStore = defineStore('notes', {
       this.errorMessage = '';
       this.lastFailedMore = false;
       this.selectedNote = null;
+      this.offlineMode = false;
+      this.offlineCachedAt = '';
+      this.outboxDrafts = [];
+      this.syncingOutbox = false;
+      this.outboxSyncError = '';
+      this.outboxSyncNotice = '';
     },
 
     async deleteNote(id: string) {
