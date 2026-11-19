@@ -677,10 +677,12 @@ func TestAPI_MultiChannelSettingsAndTestNotify(t *testing.T) {
 		t.Fatalf("注册默认扩展字段不匹配: %+v", regResp)
 	}
 
-	// 1. 校验非法参数（非法时区 / 非法 webhook_url / 非法 channel）
+	// 1. 校验非法参数（非法时区 / 非法 webhook_url / 空主机名 / 内嵌凭据 / 非法 channel）
 	badCases := []map[string]string{
 		{"timezone": "Invalid/Zone"},
 		{"webhook_url": "ftp://bad.example/hook"},
+		{"webhook_url": "http://:8080/hook"},
+		{"webhook_url": "http://user:pass@example.com/hook"},
 		{"notify_channel": "sms"},
 	}
 	for _, bc := range badCases {

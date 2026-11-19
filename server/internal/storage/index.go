@@ -133,10 +133,10 @@ func (m *IndexManager) GetUserIndex(email string) (*UserIndex, error) {
 		return nil, fmt.Errorf("打开索引数据库失败: %w", err)
 	}
 
-	// 启用 WAL 模式
-	if _, err := db.Exec(`PRAGMA journal_mode = WAL;`); err != nil {
+	// 启用 WAL 模式并设置 busy_timeout
+	if _, err := db.Exec(`PRAGMA journal_mode = WAL; PRAGMA busy_timeout = 5000;`); err != nil {
 		db.Close()
-		return nil, fmt.Errorf("设置 index.db WAL 失败: %w", err)
+		return nil, fmt.Errorf("设置 index.db WAL/busy_timeout 失败: %w", err)
 	}
 
 	schemaSQL := `

@@ -164,6 +164,10 @@ func (w *FileWatcher) syncOnce() {
 				log.Printf("[FileWatcher] 读取外部变更笔记失败 %s: %v", curSnap.noteID, err)
 				continue
 			}
+			// 统一以文件名 stem 为权威索引主键，防止缺省或不一致的 id 导致删除时幽灵索引残留
+			if strings.TrimSpace(note.ID) == "" || note.ID != curSnap.noteID {
+				note.ID = curSnap.noteID
+			}
 			idx, err := w.indexMgr.GetUserIndex(curSnap.email)
 			if err != nil {
 				log.Printf("[FileWatcher] 获取用户索引失败: %v", err)

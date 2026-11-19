@@ -113,3 +113,60 @@ unlock_at: 2027-01-01T00:00:00+08:00
 	watcher.Stop()
 	watcher.Stop()
 }
+
+func TestFileWatcher_MissingOrMismatchedIDNoGhostIndexOnDelete(t *testing.T) {
+	tempDir := t.TempDir()
+	loc, _ := time.LoadLocation("Asia/Shanghai")
+
+	mdStore := NewMarkdownStore(tempDir)
+	indexMgr := NewIndexManager(tempDir)
+	defer indexMgr.Close()
+
+	email := "ghost@test.local"
+	notesDir, err := mdStore.GetUserNotesDir(email)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(notesDir, 0755); err != nil {
+		t.Fatal(err)
+	}
+	idx, err := indexMgr.GetUserIndex(email)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	watcher := NewFileWatcher(tempDir, mdStore, indexMgr, nil, loc, 50*time.Millisecond)
+	watcher.Start()
+	defer watcher.Stop()
+
+	// 写入缺少 id 字段的外部 Markdown 文件
+	notePath := filepath.Join(notesDir, "20261119_noid_probe.md")
+	noIDMD := `---
+created_at: 2026-11-19T12:00:00+08:00
+updated_at: 2026-11-19T12:00:00+08:00
+raw_content: 无 ID 外部文件探针
+processing_status: ready
+tags: []
+reminders: []
+---
+
+无 ID 外部正文
+`
+	if err := os.WriteFile(notePath, []byte(noIDMD), 0644); err != nil {
+		t.Fatal(err)
+	}
+
+	waitUntilCondition(t, 3*time.Second, func() bool {
+		notes, total, err := idx.QueryNotes(NoteFilter{})
+		return err == nil && total == 1 && len(notes) == 1 && notes[0].ID == "20261119_noid_probe"
+	}, "缺省 id 外部文件应按文件名主键建立索引")
+
+	// 删除文件后不应残留幽灵索引
+	if err := os.Remove(notePath); err != nil {
+		t.Fatal(err)
+	}
+	waitUntilCondition(t, 3*time.Second, func() bool {
+		_, total, err := idx.QueryNotes(NoteFilter{})
+		return err == nil && total == 0
+	}, "删除缺省 id 外部文件后不应残留幽灵索引")
+}

@@ -68,7 +68,8 @@ func (h *SystemHandler) RebuildIndex(c *gin.Context) {
 			log.Printf("[系统索引重建] 获取用户 %s 索引失败: %v", email, err)
 			continue
 		}
-		if err := idx.RebuildIndex(notes, h.cfg.Location); err != nil {
+		userLoc := h.accountStore.LoadUserLocation(email, h.cfg.Location)
+		if err := idx.RebuildIndex(notes, userLoc); err != nil {
 			log.Printf("[系统索引重建] 重建用户 %s 索引失败: %v", email, err)
 			continue
 		}

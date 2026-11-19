@@ -313,9 +313,11 @@ func runStartupRecovery(cfg *config.Config, accountStore *storage.AccountStore, 
 			continue
 		}
 
+		userLoc := accountStore.LoadUserLocation(u.Email, cfg.Location)
+
 		// 个人规模：启动前按权威文件重建，包括非空索引的外部修改／删除。
 		{
-			if err := idx.RebuildIndex(notes, cfg.Location); err != nil {
+			if err := idx.RebuildIndex(notes, userLoc); err != nil {
 				log.Printf("[启动自愈] 用户 %s 索引重建失败: %v", u.Email, err)
 			} else {
 				rebuiltUsers++
@@ -331,7 +333,7 @@ func runStartupRecovery(cfg *config.Config, accountStore *storage.AccountStore, 
 				_, recoveryErr := mdStore.MutateNoteAtomic(u.Email, note.ID, func(n *storage.Note) error {
 					n.CurrentTaskID = newTaskID
 					return nil
-				}, cfg.Location)
+				}, userLoc)
 				if recoveryErr != nil {
 					log.Printf("[启动自愈] 任务恢复失败 %s", note.ID)
 					continue

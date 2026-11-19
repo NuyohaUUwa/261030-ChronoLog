@@ -227,8 +227,8 @@ func isValidNotifyChannel(ch string) bool {
 
 func validateWebhookURL(raw string) error {
 	parsed, err := url.Parse(raw)
-	if err != nil || (parsed.Scheme != "http" && parsed.Scheme != "https") || parsed.Host == "" {
-		return errors.New("webhook_url 必须为合法的 http:// 或 https:// 地址")
+	if err != nil || (parsed.Scheme != "http" && parsed.Scheme != "https") || strings.TrimSpace(parsed.Hostname()) == "" || parsed.User != nil {
+		return errors.New("webhook_url 必须为合法且无内嵌凭据的 http:// 或 https:// 地址")
 	}
 	return nil
 }

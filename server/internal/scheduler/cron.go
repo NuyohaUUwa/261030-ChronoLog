@@ -34,6 +34,13 @@ func (m *MockSender) Send(ctx context.Context, topic, title, body, clickURL stri
 	return nil
 }
 
+func newNoRedirectHTTPClient() *http.Client {
+	return &http.Client{
+		Timeout:       10 * time.Second,
+		CheckRedirect: func(req *http.Request, via []*http.Request) error { return http.ErrUseLastResponse },
+	}
+}
+
 type BarkSender struct {
 	serverURL  string
 	httpClient *http.Client
@@ -45,7 +52,7 @@ func NewBarkSender(serverURL string) *BarkSender {
 	}
 	return &BarkSender{
 		serverURL:  strings.TrimSuffix(serverURL, "/"),
-		httpClient: &http.Client{Timeout: 10 * time.Second},
+		httpClient: newNoRedirectHTTPClient(),
 	}
 }
 
@@ -105,7 +112,7 @@ func NewNtfySender(serverURL string) *NtfySender {
 	}
 	return &NtfySender{
 		serverURL:  strings.TrimSuffix(serverURL, "/"),
-		httpClient: &http.Client{Timeout: 10 * time.Second},
+		httpClient: newNoRedirectHTTPClient(),
 	}
 }
 
@@ -145,7 +152,7 @@ type WebhookSender struct {
 
 func NewWebhookSender() *WebhookSender {
 	return &WebhookSender{
-		httpClient: &http.Client{Timeout: 10 * time.Second},
+		httpClient: newNoRedirectHTTPClient(),
 	}
 }
 
@@ -165,8 +172,8 @@ func (w *WebhookSender) Send(ctx context.Context, topic, title, body, clickURL s
 		return errors.New("webhook url 不能为空")
 	}
 	parsed, parseErr := url.Parse(targetURL)
-	if parseErr != nil || (parsed.Scheme != "http" && parsed.Scheme != "https") || parsed.Host == "" {
-		return errors.New("webhook url 必须是合法的 HTTP(S) 地址")
+	if parseErr != nil || (parsed.Scheme != "http" && parsed.Scheme != "https") || strings.TrimSpace(parsed.Hostname()) == "" || parsed.User != nil {
+		return errors.New("webhook url 必须是合法且无内嵌凭据的 HTTP(S) 地址")
 	}
 
 	textMsg := fmt.Sprintf("%s\n%s", title, body)

@@ -461,6 +461,9 @@ func (s *MarkdownStore) ListAllNotes(email string) ([]*Note, error) {
 		if err != nil {
 			return nil, fmt.Errorf("读取笔记 %s 失败，取消重建", noteID)
 		}
+		if strings.TrimSpace(note.ID) == "" || note.ID != noteID {
+			note.ID = noteID
+		}
 		notes = append(notes, note)
 	}
 

@@ -56,10 +56,10 @@ func NewAccountStore(dbPath string) (*AccountStore, error) {
 		return nil, fmt.Errorf("打开账号数据库失败: %w", err)
 	}
 
-	// 开启 WAL 模式提高并发读写性能
-	if _, err := db.Exec(`PRAGMA journal_mode = WAL;`); err != nil {
+	// 开启 WAL 模式并设置 busy_timeout 防止并发写入触发 SQLITE_BUSY
+	if _, err := db.Exec(`PRAGMA journal_mode = WAL; PRAGMA busy_timeout = 5000;`); err != nil {
 		db.Close()
-		return nil, fmt.Errorf("配置 accounts.db WAL 模式失败: %w", err)
+		return nil, fmt.Errorf("配置 accounts.db WAL/busy_timeout 失败: %w", err)
 	}
 
 	initSQL := `
@@ -192,6 +192,9 @@ func scanUserRow(scanner interface {
 
 // CreateUser 创建新用户
 func (s *AccountStore) CreateUser(email, passwordHash, ntfyTopic string) (*User, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
 	now := time.Now()
 	nowStr := now.Format(time.RFC3339)
 
@@ -254,6 +257,9 @@ func (s *AccountStore) ListUsers() ([]*User, error) {
 
 // UpdateUserTopic 更新用户的通知密钥/主题
 func (s *AccountStore) UpdateUserTopic(email, topic string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
 	nowStr := time.Now().Format(time.RFC3339)
 	stmt := `UPDATE users SET ntfy_topic = ?, updated_at = ? WHERE email = ?`
 	res, err := s.db.Exec(stmt, topic, nowStr, email)
@@ -272,6 +278,9 @@ func (s *AccountStore) UpdateUserTopic(email, topic string) error {
 
 // UpdateUserSettings 更新用户的通知渠道、Webhook、通知邮箱与个人时区配置
 func (s *AccountStore) UpdateUserSettings(email, ntfyTopic, notifyChannel, webhookURL, notifyEmail, timezone string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
 	nowStr := time.Now().Format(time.RFC3339)
 	stmt := `UPDATE users SET ntfy_topic = ?, notify_channel = ?, webhook_url = ?, notify_email = ?, timezone = ?, updated_at = ? WHERE email = ?`
 	res, err := s.db.Exec(stmt, ntfyTopic, notifyChannel, webhookURL, notifyEmail, timezone, nowStr, email)

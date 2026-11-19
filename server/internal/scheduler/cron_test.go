@@ -199,6 +199,39 @@ func TestWebhookSender_SanitizedErrorOnFailure(t *testing.T) {
 	}
 }
 
+func TestSenders_RejectRedirectsAndInvalidWebhookURL(t *testing.T) {
+	redirectTargetHits := int32(0)
+	targetSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		atomic.AddInt32(&redirectTargetHits, 1)
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer targetSrv.Close()
+
+	redirectSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, targetSrv.URL, http.StatusFound)
+	}))
+	defer redirectSrv.Close()
+
+	if err := NewWebhookSender().Send(context.Background(), redirectSrv.URL, "t", "b", ""); err == nil {
+		t.Fatal("WebhookSender 不应跟随 302 重定向")
+	}
+	if err := NewBarkSender(redirectSrv.URL).Send(context.Background(), "key", "t", "b", ""); err == nil {
+		t.Fatal("BarkSender 不应跟随 302 重定向")
+	}
+	if err := NewNtfySender(redirectSrv.URL).Send(context.Background(), "topic", "t", "b", ""); err == nil {
+		t.Fatal("NtfySender 不应跟随 302 重定向")
+	}
+	if got := atomic.LoadInt32(&redirectTargetHits); got != 0 {
+		t.Fatalf("重定向目标不应被访问，实际访问次数: %d", got)
+	}
+
+	for _, badURL := range []string{"http://:8080/hook", "http://user:pass@example.com/hook", "ftp://example.com/hook"} {
+		if err := NewWebhookSender().Send(context.Background(), badURL, "t", "b", ""); err == nil {
+			t.Fatalf("WebhookSender 应拒绝非法地址 %q", badURL)
+		}
+	}
+}
+
 func TestEmailSender_MockAndUnconfiguredSMTP(t *testing.T) {
 	called := 0
 	mockSender := NewEmailSender("smtp.example.com", 587, "u", "p", "from@example.com", true)
