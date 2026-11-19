@@ -1,52 +1,101 @@
 <template>
-  <div class="max-w-7xl mx-auto px-4 py-6">
-    <!-- 桌面端三栏全景布局 -->
-    <div class="grid grid-cols-1 lg:grid-cols-12 gap-6">
-      <!-- 左栏 (280px / 3 cols): 双模日历 + 标签导航 -->
-      <aside class="hidden lg:block lg:col-span-4 space-y-5">
-        <DualCalendar />
-        <div class="bg-white rounded-2xl border border-slate-200/80 shadow-sm p-4">
-          <div class="flex items-center justify-between mb-3">
-            <h4 class="text-xs font-semibold text-slate-700 flex items-center space-x-1.5">
-              <TagIcon class="w-3.5 h-3.5 text-brand-600" />
-              <span>常用分类标签</span>
-            </h4>
-            <span class="text-[10px] text-slate-400">共 {{ calendarStore.tags.length }} 个</span>
-          </div>
-          <div class="flex flex-wrap gap-1.5 max-h-48 overflow-y-auto">
-            <button
-              v-for="t in calendarStore.tags"
-              :key="t.tag"
-              @click="toggleTag(t.tag)"
-              class="px-2.5 py-1 rounded-lg text-xs font-medium transition-all"
-              :class="notesStore.selectedTag === t.tag ? 'bg-brand-600 text-white shadow-sm' : 'bg-slate-100 text-slate-600 hover:bg-slate-200'"
+  <div class="max-w-7xl mx-auto px-4 py-6 space-y-6">
+    <!-- 顶部：时光问候与探索工作栏 -->
+    <section class="cl-card rounded-3xl p-4 sm:p-5 relative overflow-hidden">
+      <div class="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4">
+        <div class="space-y-1.5">
+          <div class="flex items-center flex-wrap gap-2">
+            <h2 class="text-base sm:text-lg font-bold cl-text">{{ greetingInfo.title }}</h2>
+            <span
+              class="inline-flex items-center space-x-1 px-2.5 py-0.5 rounded-full text-xs font-semibold bg-amber-500/15 text-amber-700 dark:text-amber-300 border border-amber-500/30"
+              title="当前连续打卡天数"
             >
-              #{{ t.tag }} ({{ t.count }})
-            </button>
-            <span v-if="calendarStore.tags.length === 0" class="text-xs text-slate-300">
-              暂无标签，发布带分类笔记后自动呈现
+              <span>🔥</span>
+              <span>{{ streakDays }} 天</span>
             </span>
           </div>
+          <p class="text-xs cl-text-muted">
+            {{ todayDateLabel }} · {{ greetingInfo.subtitle }}
+          </p>
         </div>
+
+        <div class="flex items-center flex-wrap gap-2">
+          <!-- 三大趣味探索按钮 -->
+          <button
+            type="button"
+            @click="uiStore.openSerendipity()"
+            class="px-3.5 py-2 rounded-2xl text-xs font-semibold bg-gradient-to-r from-amber-500/15 to-orange-500/15 hover:from-amber-500/25 hover:to-orange-500/25 text-amber-800 dark:text-amber-200 border border-amber-500/30 transition-all flex items-center space-x-1.5 shadow-sm"
+          >
+            <span>🎲</span>
+            <span>记忆盲盒</span>
+          </button>
+
+          <button
+            type="button"
+            @click="uiStore.openFocusPod()"
+            class="px-3.5 py-2 rounded-2xl text-xs font-semibold bg-gradient-to-r from-emerald-500/15 to-teal-500/15 hover:from-emerald-500/25 hover:to-teal-500/25 text-emerald-800 dark:text-emerald-200 border border-emerald-500/30 transition-all flex items-center space-x-1.5 shadow-sm"
+          >
+            <span>🎧</span>
+            <span>心流专注舱</span>
+          </button>
+
+          <button
+            type="button"
+            @click="uiStore.openInsights()"
+            class="px-3.5 py-2 rounded-2xl text-xs font-semibold bg-gradient-to-r from-violet-500/15 to-sky-500/15 hover:from-violet-500/25 hover:to-sky-500/25 text-violet-800 dark:text-violet-200 border border-violet-500/30 transition-all flex items-center space-x-1.5 shadow-sm"
+          >
+            <span>✨</span>
+            <span>能量勋章馆</span>
+          </button>
+
+          <!-- 当前主题切换快捷胶囊 -->
+          <div class="flex items-center rounded-2xl cl-subtle p-1 border cl-border-soft">
+            <button
+              v-for="opt in THEME_OPTIONS"
+              :key="opt.id"
+              type="button"
+              @click="themeStore.setTheme(opt.id)"
+              :title="`${opt.label}：${opt.desc}`"
+              class="px-2 py-1 rounded-xl text-[11px] font-medium transition-all flex items-center space-x-1"
+              :class="
+                themeStore.theme === opt.id
+                  ? 'bg-brand-600 text-white shadow-sm'
+                  : 'cl-text-muted hover:cl-text'
+              "
+            >
+              <span>{{ opt.icon }}</span>
+              <span class="hidden sm:inline">{{ opt.shortLabel }}</span>
+            </button>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- 桌面端双栏全景布局 -->
+    <div class="grid grid-cols-1 lg:grid-cols-12 gap-6">
+      <!-- 左栏: 双模日历 + 紧凑热力图 + 多层级标签树 -->
+      <aside class="hidden lg:block lg:col-span-4 space-y-5">
+        <DualCalendar />
+        <ActivityHeatmap :compact="true" />
+        <TagTree />
       </aside>
 
-      <!-- 中栏 (主工作流 / 8 cols 双栏大视野): 快录 + 笔记流 -->
-      <main class="lg:col-span-8 xl:col-span-8 space-y-5">
-        <!-- 顶部常驻极速快录条 -->
+      <!-- 中栏: 极速快录 + 笔记流 -->
+      <main class="lg:col-span-8 space-y-5">
         <QuickCapture />
 
-        <!-- 移动端标签筛选横条 -->
+        <!-- 移动端标签筛选横条（支持折叠展开树状导航） -->
         <div class="lg:hidden">
           <TagFilterBar />
         </div>
 
         <!-- 列表标题与手动刷新入口 -->
-        <div class="flex items-center justify-between px-1 text-xs text-slate-500">
+        <div class="flex items-center justify-between px-1 text-xs cl-text-muted">
           <span>足迹列表（共 {{ notesStore.total }} 条）</span>
           <button
             @click="notesStore.fetchNotes()"
             :disabled="notesStore.loading"
-            class="inline-flex items-center space-x-1 px-2.5 py-1 rounded-lg bg-white border border-slate-200 text-slate-600 hover:text-brand-600 hover:border-brand-300 disabled:opacity-50 transition-colors"
+            class="inline-flex items-center space-x-1 px-2.5 py-1 rounded-lg cl-card cl-text-secondary hover:cl-accent-text disabled:opacity-50 transition-colors"
           >
             <RotateCcw class="w-3 h-3" :class="{ 'animate-spin': notesStore.loading }" />
             <span>{{ notesStore.loading ? '刷新中...' : '刷新' }}</span>
@@ -56,18 +105,18 @@
         <!-- 当前活动过滤器横幅 -->
         <div
           v-if="notesStore.selectedDate || notesStore.selectedTag || notesStore.searchKeyword"
-          class="flex items-center justify-between bg-brand-50/80 border border-brand-200/60 px-4 py-2 rounded-xl text-xs text-brand-800"
+          class="flex items-center justify-between cl-accent-soft border border-brand-500/30 px-4 py-2 rounded-xl text-xs"
         >
-          <div class="flex items-center space-x-2">
-            <Filter class="w-3.5 h-3.5 text-brand-600" />
-            <span>当前筛选: </span>
+          <div class="flex items-center flex-wrap gap-2">
+            <Filter class="w-3.5 h-3.5 cl-accent-text" />
+            <span>当前筛选:</span>
             <span v-if="notesStore.selectedDate" class="font-semibold">{{ notesStore.selectedDate }}</span>
             <span v-if="notesStore.selectedTag" class="font-semibold">#{{ notesStore.selectedTag }}</span>
             <span v-if="notesStore.searchKeyword" class="font-semibold">"{{ notesStore.searchKeyword }}"</span>
           </div>
           <button
             @click="notesStore.clearFilters"
-            class="text-xs text-brand-700 hover:text-brand-900 underline font-medium"
+            class="text-xs cl-accent-text hover:opacity-80 underline font-medium shrink-0"
           >
             重置筛选
           </button>
@@ -76,7 +125,7 @@
         <!-- 加载失败但已有卡片时的浮动警告条 -->
         <div
           v-if="notesStore.errorMessage && notesStore.notes.length > 0"
-          class="bg-amber-50 border border-amber-200/80 rounded-xl px-4 py-2.5 flex items-center justify-between text-xs text-amber-800"
+          class="bg-amber-500/15 border border-amber-500/30 rounded-xl px-4 py-2.5 flex items-center justify-between text-xs text-amber-700 dark:text-amber-300"
         >
           <div class="flex items-center space-x-2">
             <AlertTriangle class="w-4 h-4 text-amber-500 shrink-0" />
@@ -84,25 +133,25 @@
           </div>
           <button
             @click="notesStore.retryFetch()"
-            class="text-amber-700 underline font-medium hover:text-amber-900"
+            class="underline font-medium hover:opacity-80 shrink-0 ml-2"
           >
             重试加载
           </button>
         </div>
 
         <!-- 结构化卡片流 -->
-        <div v-if="notesStore.loading && notesStore.notes.length === 0" class="py-12 text-center text-slate-400 text-sm">
+        <div v-if="notesStore.loading && notesStore.notes.length === 0" class="py-12 text-center cl-text-muted text-sm">
           <div class="w-6 h-6 border-2 border-brand-500 border-t-transparent rounded-full animate-spin mx-auto mb-2"></div>
           正在加载足迹笔记...
         </div>
 
-        <!-- 异常提示横幅 (仅在列表为空时呈现，防误导暂无笔记) -->
+        <!-- 异常提示横幅 -->
         <div
           v-else-if="notesStore.errorMessage && notesStore.notes.length === 0"
-          class="bg-red-50 border border-red-200/80 rounded-2xl p-6 text-center space-y-3"
+          class="bg-red-500/10 border border-red-500/30 rounded-2xl p-6 text-center space-y-3"
         >
           <AlertTriangle class="w-8 h-8 text-red-500 mx-auto" />
-          <div class="text-sm font-medium text-red-800">{{ notesStore.errorMessage }}</div>
+          <div class="text-sm font-medium text-red-600 dark:text-red-300">{{ notesStore.errorMessage }}</div>
           <button
             @click="notesStore.retryFetch()"
             class="px-4 py-1.5 bg-red-600 hover:bg-red-700 text-white text-xs font-medium rounded-lg transition-colors inline-flex items-center space-x-1.5 shadow-sm"
@@ -112,10 +161,10 @@
           </button>
         </div>
 
-        <div v-if="!notesStore.loading && !notesStore.errorMessage && notesStore.notes.length === 0" class="bg-white rounded-2xl border border-slate-200/80 p-8 text-center space-y-2">
-          <Sparkles class="w-8 h-8 text-slate-300 mx-auto" />
-          <h4 class="text-sm font-semibold text-slate-700">暂无足迹记录</h4>
-          <p class="text-xs text-slate-400">在上方输入框敲下一句话，立即开启您的智能知识库</p>
+        <div v-if="!notesStore.loading && !notesStore.errorMessage && notesStore.notes.length === 0" class="cl-card rounded-2xl p-8 text-center space-y-2">
+          <Sparkles class="w-8 h-8 cl-text-muted opacity-50 mx-auto" />
+          <h4 class="text-sm font-semibold cl-text">暂无足迹记录</h4>
+          <p class="text-xs cl-text-muted">在上方输入框敲下一句话，立即开启您的智能知识库</p>
         </div>
 
         <div v-if="notesStore.notes.length > 0" class="space-y-4">
@@ -125,12 +174,11 @@
             :note="note"
           />
 
-          <!-- 加载更多分页控制 -->
           <div v-if="notesStore.notes.length < notesStore.total" class="pt-2 text-center">
             <button
               @click="notesStore.loadMore"
               :disabled="notesStore.loading"
-              class="px-5 py-2.5 bg-white hover:bg-slate-50 border border-slate-200 text-slate-600 rounded-xl text-xs font-medium transition-all shadow-sm"
+              class="px-5 py-2.5 cl-card hover:opacity-90 cl-text-secondary rounded-xl text-xs font-medium transition-all"
             >
               {{ notesStore.loading ? '正在加载...' : `加载更多 (已展示 ${notesStore.notes.length} / 共 ${notesStore.total} 条)` }}
             </button>
@@ -142,13 +190,17 @@
 </template>
 
 <script setup lang="ts">
-import { onMounted, nextTick } from 'vue';
+import { computed, onMounted, nextTick, watch } from 'vue';
 import { useRoute } from 'vue-router';
-import { Tag as TagIcon, Filter, Sparkles, AlertTriangle, RotateCcw } from 'lucide-vue-next';
+import { Filter, Sparkles, AlertTriangle, RotateCcw } from 'lucide-vue-next';
 import api from '../api/client';
 import { useNotesStore } from '../stores/notes';
 import { useCalendarStore } from '../stores/calendar';
+import { THEME_OPTIONS, useThemeStore } from '../stores/theme';
+import { useUiStore } from '../stores/ui';
 import DualCalendar from '../components/DualCalendar.vue';
+import ActivityHeatmap from '../components/ActivityHeatmap.vue';
+import TagTree from '../components/TagTree.vue';
 import QuickCapture from '../components/QuickCapture.vue';
 import NoteCard from '../components/NoteCard.vue';
 import TagFilterBar from '../components/TagFilterBar.vue';
@@ -156,13 +208,70 @@ import TagFilterBar from '../components/TagFilterBar.vue';
 const route = useRoute();
 const notesStore = useNotesStore();
 const calendarStore = useCalendarStore();
+const themeStore = useThemeStore();
+const uiStore = useUiStore();
+
+const greetingInfo = computed(() => {
+  const hour = new Date().getHours();
+  if (hour >= 5 && hour < 9) {
+    return { title: '🌅 早安，晨光正好', subtitle: '以一句简短的意图，开启清醒高效的一天' };
+  }
+  if (hour >= 9 && hour < 12) {
+    return { title: '☀️ 上午好，保持专注', subtitle: '把灵感与进展随时归档，让思考轻盈流转' };
+  }
+  if (hour >= 12 && hour < 14) {
+    return { title: '🍵 午安，小憩片刻', subtitle: '整理半日琐事，午后继续从容推进' };
+  }
+  if (hour >= 14 && hour < 18) {
+    return { title: '🌤️ 下午好，灵感不息', subtitle: '试着打开心流专注舱，或封存一枚未来的时光胶囊' };
+  }
+  if (hour >= 18 && hour < 22) {
+    return { title: '🌆 傍晚好，复盘今日足迹', subtitle: '回顾今日待办与收获，点亮你的成长热力图' };
+  }
+  return { title: '🌙 夜深了，把思绪安放于此', subtitle: '在星夜静谧中写下今天的句点，安心入眠' };
+});
+
+const todayDateLabel = computed(() => {
+  const now = new Date();
+  const weekdays = ['周日', '周一', '周二', '周三', '周四', '周五', '周六'];
+  return `${now.getFullYear()} 年 ${now.getMonth() + 1} 月 ${now.getDate()} 日 ${weekdays[now.getDay()]}`;
+});
+
+const streakDays = computed(() => {
+  return calendarStore.insights?.current_streak ?? calendarStore.heatmap?.current_streak ?? 0;
+});
+
+function scrollToAndHighlight(noteId: string) {
+  if (!noteId) return;
+  nextTick(() => {
+    const el = document.getElementById(`note-${noteId}`);
+    if (el) {
+      el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      el.classList.add('ring-2', 'ring-brand-500');
+      setTimeout(() => {
+        el.classList.remove('ring-2', 'ring-brand-500');
+      }, 3000);
+    }
+  });
+}
+
+watch(
+  () => uiStore.highlightNoteId,
+  (targetId) => {
+    if (targetId) {
+      scrollToAndHighlight(targetId);
+      uiStore.clearHighlightNote();
+    }
+  }
+);
 
 onMounted(async () => {
   await notesStore.fetchNotes();
   calendarStore.fetchTags();
+  calendarStore.fetchHeatmap();
+  calendarStore.fetchInsights();
 
-  // 基础通知深链直达 (W03)
-  const targetNoteId = (route.query.note_id as string) || '';
+  const targetNoteId = (route.query.note_id as string) || uiStore.highlightNoteId || '';
   if (targetNoteId) {
     let exists = notesStore.notes.some((n) => n.id === targetNoteId);
     if (!exists) {
@@ -177,25 +286,9 @@ onMounted(async () => {
       }
     }
     if (exists) {
-      nextTick(() => {
-        const el = document.getElementById(`note-${targetNoteId}`);
-        if (el) {
-          el.scrollIntoView({ behavior: 'smooth', block: 'center' });
-          el.classList.add('ring-2', 'ring-brand-500', 'bg-brand-50/30');
-          setTimeout(() => {
-            el.classList.remove('ring-2', 'ring-brand-500', 'bg-brand-50/30');
-          }, 3000);
-        }
-      });
+      scrollToAndHighlight(targetNoteId);
     }
+    uiStore.clearHighlightNote();
   }
 });
-
-function toggleTag(tag: string) {
-  if (notesStore.selectedTag === tag) {
-    notesStore.setSelectedTag('');
-  } else {
-    notesStore.setSelectedTag(tag);
-  }
-}
 </script>

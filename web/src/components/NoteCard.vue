@@ -1,21 +1,50 @@
 <template>
   <div
     :id="'note-' + note.id"
-    class="bg-white rounded-2xl border border-slate-200/80 shadow-sm hover:shadow-md transition-all duration-300 overflow-hidden"
+    class="cl-card rounded-2xl hover:shadow-lg transition-all duration-300 overflow-hidden"
   >
     <!-- 卡片头部元数据 -->
-    <div class="px-5 py-3.5 bg-slate-50/60 border-b border-slate-100 flex items-center justify-between flex-wrap gap-2">
-      <div class="flex items-center space-x-2 text-xs text-slate-500 font-medium">
-        <Clock class="w-3.5 h-3.5 text-slate-400" />
-        <span>{{ formatTime(note.created_at) }}</span>
+    <div class="px-5 py-3.5 cl-card-header flex items-center justify-between flex-wrap gap-2">
+      <div class="flex items-center flex-wrap gap-2 text-xs cl-text-muted font-medium">
+        <div class="flex items-center space-x-1.5">
+          <Clock class="w-3.5 h-3.5" />
+          <span>{{ formatTime(note.created_at) }}</span>
+        </div>
+
+        <!-- 心情气象徽标 -->
+        <span
+          v-if="moodMeta"
+          class="inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-medium border"
+          :class="moodMeta.badgeClass"
+        >
+          {{ moodMeta.emoji }} {{ moodMeta.label }}
+        </span>
+
+        <!-- 时光胶囊徽章 -->
+        <span
+          v-if="isCapsule && isLocked"
+          class="inline-flex items-center space-x-1 px-2 py-0.5 rounded-full text-[11px] font-medium bg-amber-500/15 text-amber-700 dark:text-amber-300 border border-amber-500/35"
+          :title="`将于 ${formatRemindTime(note.unlock_at || '')} 解锁`"
+        >
+          <Lock class="w-3 h-3" />
+          <span>琥珀封印</span>
+        </span>
+        <span
+          v-else-if="isCapsule && !isLocked"
+          class="inline-flex items-center space-x-1 px-2 py-0.5 rounded-full text-[11px] font-semibold bg-gradient-to-r from-amber-500/20 via-yellow-400/20 to-amber-500/20 text-amber-700 dark:text-amber-200 border border-amber-400/50 shadow-sm"
+          :title="`已于 ${formatRemindTime(note.unlock_at || '')} 解锁`"
+        >
+          <span>🔓</span>
+          <span>时光胶囊已开启</span>
+        </span>
       </div>
 
-      <div class="flex items-center space-x-2">
-        <!-- 提醒徽标与一键完成/取消 (W02) -->
+      <div class="flex items-center flex-wrap gap-1.5">
+        <!-- 提醒徽标与一键完成/取消/番茄专注 -->
         <template v-for="rem in note.reminders" :key="rem.id">
           <div
             v-if="rem.status === 'pending'"
-            class="flex items-center space-x-1.5 px-2.5 py-1 rounded-full text-xs font-medium bg-amber-50 text-amber-700 border border-amber-200/60"
+            class="flex items-center space-x-1.5 px-2.5 py-1 rounded-full text-xs font-medium bg-amber-500/15 text-amber-800 dark:text-amber-200 border border-amber-500/30"
             :title="rem.reason || '到期提醒'"
           >
             <Bell class="w-3 h-3 text-amber-500 animate-pulse" />
@@ -23,54 +52,83 @@
             <button
               @click.stop="handleCompleteReminder(rem.id)"
               title="点击标记完成"
-              class="ml-1 text-slate-400 hover:text-emerald-600 transition-colors"
+              class="ml-0.5 opacity-70 hover:opacity-100 hover:text-emerald-600 dark:hover:text-emerald-300 transition-colors"
             >
               <CheckCircle class="w-3.5 h-3.5" />
             </button>
             <button
               @click.stop="handleCancelReminder(rem.id)"
               title="点击取消待办"
-              class="text-slate-400 hover:text-red-500 transition-colors"
+              class="opacity-70 hover:opacity-100 hover:text-red-500 transition-colors"
             >
               <XCircle class="w-3.5 h-3.5" />
+            </button>
+            <button
+              @click.stop="openFocusForReminder(rem.id, rem.title)"
+              title="开启心流专注舱攻克此待办"
+              class="ml-0.5 px-1.5 py-0.5 rounded-full text-[10px] font-semibold bg-rose-500/15 text-rose-600 dark:text-rose-300 hover:bg-rose-500/25 transition-colors"
+            >
+              🍅 专注
             </button>
           </div>
           <div
             v-else-if="rem.status === 'completed'"
-            class="flex items-center space-x-1 px-2.5 py-1 rounded-full text-xs font-medium bg-slate-100 text-slate-400 group/rem"
+            class="flex items-center space-x-1 px-2.5 py-1 rounded-full text-xs font-medium cl-subtle cl-text-muted"
             title="已完成待办，点击可恢复为未完成"
           >
             <span class="line-through">{{ rem.title }}</span>
             <button
               @click.stop="handleReopenReminder(rem.id)"
               title="点击恢复为未完成"
-              class="ml-1 text-slate-400 hover:text-brand-600 transition-colors flex items-center"
+              class="ml-1 opacity-75 hover:opacity-100 hover:cl-accent-text transition-colors flex items-center"
             >
               <RotateCcw class="w-3 h-3" />
             </button>
           </div>
           <div
             v-else-if="rem.status === 'cancelled'"
-            class="flex items-center space-x-1 px-2.5 py-1 rounded-full text-xs font-medium bg-slate-100 text-slate-400 opacity-75 group/rem"
+            class="flex items-center space-x-1 px-2.5 py-1 rounded-full text-xs font-medium cl-subtle cl-text-muted opacity-75"
             title="已取消待办，点击可恢复为未完成"
           >
             <span class="line-through">{{ rem.title }} (已取消)</span>
             <button
               @click.stop="handleReopenReminder(rem.id)"
               title="点击恢复为未完成"
-              class="ml-1 text-slate-400 hover:text-brand-600 transition-colors flex items-center"
+              class="ml-1 opacity-75 hover:opacity-100 hover:cl-accent-text transition-colors flex items-center"
             >
               <RotateCcw class="w-3 h-3" />
             </button>
           </div>
         </template>
 
-        <!-- 编辑正文与标签操作 (W01) -->
+        <!-- 一键复制 Markdown 正文 -->
         <button
-          v-if="!isEditing"
+          @click.stop="copyMarkdown"
+          :title="copied ? '已复制到剪贴板' : '复制 Markdown 正文'"
+          class="px-2 py-1 rounded-lg text-xs cl-text-muted hover:cl-accent-text hover:bg-slate-200/50 dark:hover:bg-slate-700/50 transition-colors flex items-center space-x-1"
+        >
+          <Check v-if="copied" class="w-3.5 h-3.5 text-emerald-500" />
+          <Copy v-else class="w-3.5 h-3.5" />
+          <span v-if="copied" class="text-[11px] text-emerald-600 dark:text-emerald-300 font-medium">已复制</span>
+        </button>
+
+        <!-- 生成手账分享卡 -->
+        <button
+          v-if="!isLocked"
+          @click.stop="uiStore.openShareCard(note)"
+          title="生成手账分享卡"
+          class="px-2 py-1 rounded-lg text-xs cl-text-muted hover:cl-accent-text hover:bg-slate-200/50 dark:hover:bg-slate-700/50 transition-colors flex items-center space-x-1"
+        >
+          <Share2 class="w-3.5 h-3.5" />
+          <span class="hidden sm:inline text-[11px]">手账卡</span>
+        </button>
+
+        <!-- 编辑正文与标签操作 -->
+        <button
+          v-if="!isEditing && !isLocked"
           @click.stop="startEdit"
           title="二次编辑正文与标签"
-          class="p-1 text-slate-400 hover:text-brand-600 rounded transition-colors"
+          class="p-1.5 cl-text-muted hover:cl-accent-text rounded-lg hover:bg-slate-200/50 dark:hover:bg-slate-700/50 transition-colors"
         >
           <Pencil class="w-3.5 h-3.5" />
         </button>
@@ -79,41 +137,58 @@
         <button
           @click.stop="handleDelete"
           title="删除笔记"
-          class="p-1 text-slate-400 hover:text-red-500 rounded transition-colors"
+          class="p-1.5 cl-text-muted hover:text-red-500 rounded-lg hover:bg-red-500/10 transition-colors"
         >
           <Trash2 class="w-3.5 h-3.5" />
         </button>
       </div>
     </div>
 
-    <!-- 卡片主体正文：二次编辑表单 (W01) -->
-    <div v-if="isEditing" class="p-5 space-y-3 bg-slate-50/30">
-      <div v-if="editError" class="px-3 py-1.5 rounded-lg bg-red-50 border border-red-200 text-xs text-red-600">
+    <!-- 卡片主体：二次编辑表单 -->
+    <div v-if="isEditing" class="p-5 space-y-3 cl-subtle">
+      <div v-if="editError" class="px-3 py-1.5 rounded-lg bg-red-500/10 border border-red-500/30 text-xs text-red-600 dark:text-red-300">
         {{ editError }}
       </div>
       <div>
-        <label class="block text-xs font-medium text-slate-600 mb-1">正文内容 (支持 Markdown)</label>
+        <label class="block text-xs font-medium cl-text-secondary mb-1">正文内容 (支持 Markdown)</label>
         <textarea
           v-model="editContent"
           rows="5"
-          class="w-full px-3.5 py-2.5 bg-white border border-slate-200 rounded-xl text-sm text-slate-700 focus:border-brand-500 focus:ring-2 focus:ring-brand-500/20 outline-none transition-all resize-y leading-relaxed"
+          class="w-full px-3.5 py-2.5 cl-input rounded-xl text-sm outline-none transition-all resize-y leading-relaxed"
           placeholder="输入笔记正文..."
         ></textarea>
       </div>
       <div>
-        <label class="block text-xs font-medium text-slate-600 mb-1">标签分类 (逗号或空格分隔，如：工作/方案, 会议)</label>
+        <label class="block text-xs font-medium cl-text-secondary mb-1">标签分类 (逗号或空格分隔，如：工作/方案, 会议)</label>
         <input
           v-model="editTagsStr"
           type="text"
-          class="w-full px-3.5 py-2 bg-white border border-slate-200 rounded-xl text-xs text-slate-700 focus:border-brand-500 focus:ring-2 focus:ring-brand-500/20 outline-none transition-all"
+          class="w-full px-3.5 py-2 cl-input rounded-xl text-xs outline-none transition-all"
           placeholder="标签分类..."
         />
+      </div>
+      <div class="flex items-center flex-wrap gap-1.5">
+        <span class="text-xs font-medium cl-text-secondary mr-1">心情气象:</span>
+        <button
+          v-for="m in MOOD_OPTIONS"
+          :key="m.id"
+          type="button"
+          @click="editMood = editMood === m.id ? '' : m.id"
+          class="px-2.5 py-1 rounded-full text-[11px] font-medium border transition-all"
+          :class="
+            editMood === m.id
+              ? m.badgeClass
+              : 'cl-card-solid cl-text-muted cl-border-soft hover:cl-text'
+          "
+        >
+          {{ m.emoji }} {{ m.label }}
+        </button>
       </div>
       <div class="flex items-center justify-end space-x-2 pt-2">
         <button
           @click="cancelEdit"
           :disabled="saving"
-          class="px-3 py-1.5 rounded-xl border border-slate-200 text-xs text-slate-600 hover:bg-slate-100 transition-colors"
+          class="px-3 py-1.5 rounded-xl border cl-border text-xs cl-text-secondary hover:opacity-80 transition-opacity"
         >
           取消
         </button>
@@ -127,22 +202,78 @@
       </div>
     </div>
 
-    <!-- 卡片主体正文：常规展示模式 -->
+    <!-- 卡片主体：🔒 琥珀封印卡（未到解锁时间的时光胶囊） -->
+    <div v-else-if="isLocked" class="relative p-6 overflow-hidden">
+      <!-- 模糊预览底纹 -->
+      <div class="select-none pointer-events-none blur-md opacity-30 text-sm cl-text-muted leading-relaxed line-clamp-3">
+        {{ note.polished_content || note.raw_content }}
+      </div>
+
+      <!-- 琥珀磨砂封印层 -->
+      <div class="relative z-10 -mt-12 rounded-2xl bg-gradient-to-br from-amber-500/15 via-amber-400/10 to-orange-500/15 backdrop-blur-md border border-amber-500/35 p-5 text-center space-y-3 shadow-inner">
+        <div class="w-11 h-11 mx-auto rounded-2xl bg-amber-500/20 border border-amber-500/40 flex items-center justify-center text-amber-600 dark:text-amber-300">
+          <Lock class="w-5 h-5" />
+        </div>
+        <div class="space-y-1">
+          <h4 class="text-sm font-semibold text-amber-800 dark:text-amber-200">
+            🔒 琥珀封印卡 · 时光胶囊封存中
+          </h4>
+          <p class="text-xs text-amber-700/90 dark:text-amber-300/90">
+            距离约定开启还有 <span class="font-bold">{{ unlockCountdownText }}</span>（解锁时间：{{ formatFullDateTime(note.unlock_at || '') }}）
+          </p>
+        </div>
+
+        <div v-if="!confirmUnseal" class="pt-1">
+          <button
+            type="button"
+            @click="confirmUnseal = true"
+            class="px-3.5 py-1.5 rounded-xl text-xs font-medium bg-amber-500/20 hover:bg-amber-500/30 text-amber-800 dark:text-amber-200 border border-amber-500/40 transition-all"
+          >
+            提前拆封胶囊
+          </button>
+        </div>
+
+        <div
+          v-else
+          class="pt-1 flex items-center justify-center flex-wrap gap-2 text-xs"
+        >
+          <span class="text-amber-800 dark:text-amber-200 font-medium">确认要提前拆封这枚记忆胶囊吗？</span>
+          <button
+            type="button"
+            @click="handleUnsealNow"
+            :disabled="unsealing"
+            class="px-3 py-1 rounded-lg bg-amber-600 hover:bg-amber-700 text-white font-medium disabled:opacity-50 transition-colors"
+          >
+            {{ unsealing ? '拆封中...' : '确认拆封' }}
+          </button>
+          <button
+            type="button"
+            @click="confirmUnseal = false"
+            :disabled="unsealing"
+            class="px-3 py-1 rounded-lg cl-card-solid cl-text-secondary border cl-border hover:opacity-85 transition-opacity"
+          >
+            再等等
+          </button>
+        </div>
+      </div>
+    </div>
+
+    <!-- 卡片主体：常规展示模式 -->
     <div v-else class="p-5">
       <!-- AI 状态展示 -->
-      <div v-if="note.processing_status === 'processing'" class="mb-3 flex items-center space-x-2 text-xs text-brand-600 bg-brand-50/80 px-3 py-1.5 rounded-lg border border-brand-200/50">
+      <div v-if="note.processing_status === 'processing'" class="mb-3 flex items-center space-x-2 text-xs cl-accent-soft px-3 py-1.5 rounded-lg border border-brand-400/30">
         <Sparkles class="w-3.5 h-3.5 animate-spin" />
         <span>AI 正在结构化润色与抽取备忘中...</span>
       </div>
 
-      <div v-else-if="note.processing_status === 'failed'" class="mb-3 flex items-center justify-between text-xs text-red-600 bg-red-50 px-3 py-1.5 rounded-lg border border-red-200/50">
+      <div v-else-if="note.processing_status === 'failed'" class="mb-3 flex items-center justify-between text-xs text-red-600 dark:text-red-300 bg-red-500/10 px-3 py-1.5 rounded-lg border border-red-500/30">
         <div class="flex items-center space-x-1.5">
           <AlertCircle class="w-3.5 h-3.5" />
           <span>{{ note.failure_reason || 'AI 处理失败，原稿已妥善留存' }}</span>
         </div>
         <button
           @click.stop="handleRetry"
-          class="text-xs font-medium text-red-700 underline hover:text-red-800 flex items-center space-x-1"
+          class="text-xs font-medium underline hover:opacity-80 flex items-center space-x-1 shrink-0 ml-2"
         >
           <RotateCcw class="w-3 h-3" />
           <span>重试</span>
@@ -152,35 +283,34 @@
       <!-- 润色正文 -->
       <div
         v-if="note.polished_content"
-        class="prose prose-sm max-w-none text-slate-700 leading-relaxed break-words"
+        class="prose prose-sm max-w-none cl-prose leading-relaxed break-words"
         v-html="renderedPolishedContent"
       ></div>
       <div
         v-else
-        class="text-slate-600 text-sm leading-relaxed whitespace-pre-line"
+        class="cl-text-secondary text-sm leading-relaxed whitespace-pre-line"
       >{{ note.raw_content }}</div>
     </div>
 
     <!-- 卡片底部：标签与原稿折叠抽屉 -->
-    <div class="px-5 py-3 bg-slate-50/40 border-t border-slate-100 flex items-center justify-between flex-wrap gap-2">
-      <!-- 标签胶囊 -->
+    <div class="px-5 py-3 cl-card-footer flex items-center justify-between flex-wrap gap-2">
       <div class="flex items-center flex-wrap gap-1.5">
         <span
           v-for="tag in note.tags"
           :key="tag"
           @click.stop="handleTagClick(tag)"
-          class="inline-flex items-center space-x-1 px-2.5 py-0.5 rounded-full text-xs font-medium bg-slate-100 text-slate-600 hover:bg-brand-50 hover:text-brand-600 cursor-pointer transition-colors"
+          class="inline-flex items-center space-x-1 px-2.5 py-0.5 rounded-full text-xs font-medium cl-subtle cl-text-secondary hover:cl-accent-soft hover:cl-accent-text cursor-pointer transition-colors"
         >
           <Tag class="w-3 h-3 opacity-60" />
           <span>#{{ tag }}</span>
         </span>
-        <span v-if="!note.tags || note.tags.length === 0" class="text-xs text-slate-300">无标签</span>
+        <span v-if="!note.tags || note.tags.length === 0" class="text-xs cl-text-muted opacity-60">无标签</span>
       </div>
 
-      <!-- 原稿折叠开关 -->
       <button
+        v-if="!isLocked"
         @click="showRaw = !showRaw"
-        class="text-xs text-slate-400 hover:text-slate-600 flex items-center space-x-1 px-2 py-1 rounded hover:bg-slate-100 transition-colors"
+        class="text-xs cl-text-muted hover:cl-text flex items-center space-x-1 px-2 py-1 rounded-lg hover:bg-slate-200/50 dark:hover:bg-slate-700/50 transition-colors"
       >
         <Eye class="w-3.5 h-3.5" />
         <span>{{ showRaw ? '收起原稿' : '查看原稿' }}</span>
@@ -189,12 +319,12 @@
     </div>
 
     <!-- 原稿抽屉 -->
-    <div v-if="showRaw" class="px-5 py-3.5 bg-slate-100/70 border-t border-slate-200/60 text-xs text-slate-600">
-      <div class="font-medium text-slate-400 mb-1 flex items-center space-x-1">
+    <div v-if="showRaw && !isLocked" class="px-5 py-3.5 cl-subtle border-t cl-border-soft text-xs cl-text-secondary">
+      <div class="font-medium cl-text-muted mb-1 flex items-center space-x-1">
         <FileText class="w-3.5 h-3.5" />
         <span>随手记原始输入 (未润色)</span>
       </div>
-      <blockquote class="pl-3 border-l-2 border-slate-300 text-slate-700 whitespace-pre-wrap font-mono">
+      <blockquote class="pl-3 border-l-2 cl-border cl-text-secondary whitespace-pre-wrap font-mono">
         {{ note.raw_content }}
       </blockquote>
     </div>
@@ -202,7 +332,7 @@
 </template>
 
 <script setup lang="ts">
-import { ref, computed } from 'vue';
+import { ref, computed, onMounted, onBeforeUnmount } from 'vue';
 import { marked } from 'marked';
 import DOMPurify from 'dompurify';
 import {
@@ -219,21 +349,94 @@ import {
   FileText,
   Pencil,
   XCircle,
+  Lock,
+  Copy,
+  Check,
+  Share2,
 } from 'lucide-vue-next';
 import { getApiErrorMessage, Note } from '../api/client';
 import { useNotesStore } from '../stores/notes';
+import { useUiStore } from '../stores/ui';
+import { getMoodMeta, MOOD_OPTIONS } from '../utils/moods';
+import { copyTextToClipboard } from '../utils/clipboard';
 
 const props = defineProps<{
   note: Note;
 }>();
 
 const notesStore = useNotesStore();
-const showRaw = ref(false);
+const uiStore = useUiStore();
 
-// 二次编辑状态 (W01, R3-03)
+const showRaw = ref(false);
+const copied = ref(false);
+const nowMs = ref(Date.now());
+let tickTimer: number | undefined;
+
+onMounted(() => {
+  if (isLocked.value) {
+    tickTimer = window.setInterval(() => {
+      nowMs.value = Date.now();
+    }, 30_000);
+  }
+});
+
+onBeforeUnmount(() => {
+  if (tickTimer) {
+    clearInterval(tickTimer);
+  }
+});
+
+const moodMeta = computed(() => getMoodMeta(props.note.mood));
+
+const unlockMs = computed(() => {
+  if (!props.note.unlock_at) return NaN;
+  return Date.parse(props.note.unlock_at);
+});
+
+const isCapsule = computed(() => {
+  return !!props.note.unlock_at && !Number.isNaN(unlockMs.value);
+});
+
+const isLocked = computed(() => {
+  return isCapsule.value && unlockMs.value > nowMs.value;
+});
+
+const unlockCountdownText = computed(() => {
+  const diff = Math.max(0, unlockMs.value - nowMs.value);
+  const mins = Math.floor(diff / 60_000);
+  const days = Math.floor(mins / 1440);
+  const hours = Math.floor((mins % 1440) / 60);
+  const remMins = mins % 60;
+  if (days > 0) return `${days} 天 ${hours} 小时`;
+  if (hours > 0) return `${hours} 小时 ${remMins} 分钟`;
+  return `${Math.max(1, remMins)} 分钟`;
+});
+
+const confirmUnseal = ref(false);
+const unsealing = ref(false);
+
+async function handleUnsealNow() {
+  if (unsealing.value) return;
+  unsealing.value = true;
+  try {
+    await notesStore.updateNote(props.note.id, {
+      unlock_at: new Date().toISOString(),
+      updated_at: props.note.updated_at,
+    });
+    confirmUnseal.value = false;
+    nowMs.value = Date.now();
+  } catch (err) {
+    alert(getApiErrorMessage(err, '提前拆封失败，请稍后重试'));
+  } finally {
+    unsealing.value = false;
+  }
+}
+
+// 二次编辑状态
 const isEditing = ref(false);
 const editContent = ref('');
 const editTagsStr = ref('');
+const editMood = ref('');
 const draftBaseUpdatedAt = ref('');
 const saving = ref(false);
 const editError = ref('');
@@ -241,7 +444,8 @@ const editError = ref('');
 function startEdit() {
   editContent.value = props.note.polished_content || props.note.raw_content;
   editTagsStr.value = (props.note.tags || []).join(', ');
-  draftBaseUpdatedAt.value = props.note.updated_at; // 冻结进入编辑时的基线版本快照 (R3-03)
+  editMood.value = props.note.mood || '';
+  draftBaseUpdatedAt.value = props.note.updated_at;
   editError.value = '';
   isEditing.value = true;
 }
@@ -260,21 +464,33 @@ async function saveEdit() {
       .map((t) => t.trim().replace(/^#/, ''))
       .filter((t) => t.length > 0);
     const uniqueTags = Array.from(new Set(rawTags));
-    await notesStore.updateNote(
-      props.note.id,
-      editContent.value,
-      uniqueTags,
-      draftBaseUpdatedAt.value // 使用进入编辑时的快照版本，防并发覆盖 (R3-03)
-    );
+    await notesStore.updateNote(props.note.id, {
+      polished_content: editContent.value,
+      tags: uniqueTags,
+      mood: editMood.value,
+      updated_at: draftBaseUpdatedAt.value,
+    });
     isEditing.value = false;
-  } catch (err: any) {
-    if (err.response?.status === 409) {
+  } catch (err: unknown) {
+    const status = (err as { response?: { status?: number } })?.response?.status;
+    if (status === 409) {
       editError.value = '笔记已被后台或其他修改，草稿已妥善留存，请确认后重试';
     } else {
       editError.value = getApiErrorMessage(err, '保存修改失败，请重试');
     }
   } finally {
     saving.value = false;
+  }
+}
+
+async function copyMarkdown() {
+  const text = props.note.polished_content || props.note.raw_content || '';
+  const ok = await copyTextToClipboard(text);
+  if (ok) {
+    copied.value = true;
+    setTimeout(() => {
+      copied.value = false;
+    }, 2000);
   }
 }
 
@@ -327,6 +543,16 @@ function formatRemindTime(isoStr: string): string {
   }
 }
 
+function formatFullDateTime(isoStr: string): string {
+  try {
+    const d = new Date(isoStr);
+    const pad = (n: number) => String(n).padStart(2, '0');
+    return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
+  } catch {
+    return isoStr;
+  }
+}
+
 function handleTagClick(tag: string) {
   notesStore.setSelectedTag(tag);
 }
@@ -341,6 +567,14 @@ function handleCancelReminder(remId: string) {
 
 function handleReopenReminder(remId: string) {
   notesStore.reopenReminder(props.note.id, remId);
+}
+
+function openFocusForReminder(remId: string, title: string) {
+  uiStore.openFocusPod({
+    noteId: props.note.id,
+    reminderId: remId,
+    title,
+  });
 }
 
 function handleDelete() {

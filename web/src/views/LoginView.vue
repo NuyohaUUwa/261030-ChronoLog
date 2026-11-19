@@ -1,28 +1,48 @@
 <template>
-  <div class="min-h-screen flex items-center justify-center p-4 bg-gradient-to-br from-slate-50 via-emerald-50/20 to-slate-100">
-    <div class="w-full max-w-md bg-white rounded-3xl shadow-xl shadow-slate-200/50 border border-slate-200/80 p-8 space-y-6">
+  <div class="min-h-screen flex items-center justify-center p-4 relative">
+    <!-- 右上角主题快速预览切换 -->
+    <div class="fixed top-4 right-4 flex items-center rounded-xl cl-card p-1 shadow-sm">
+      <button
+        v-for="opt in THEME_OPTIONS"
+        :key="opt.id"
+        type="button"
+        @click="themeStore.setTheme(opt.id)"
+        :title="opt.label"
+        class="px-2.5 py-1 rounded-lg text-xs font-medium transition-all flex items-center space-x-1"
+        :class="
+          themeStore.theme === opt.id
+            ? 'bg-brand-600 text-white shadow-sm'
+            : 'cl-text-muted hover:cl-text'
+        "
+      >
+        <span>{{ opt.icon }}</span>
+        <span class="hidden sm:inline">{{ opt.shortLabel }}</span>
+      </button>
+    </div>
+
+    <div class="w-full max-w-md cl-card rounded-3xl p-8 space-y-6">
       <!-- 品牌标识 -->
       <div class="text-center space-y-2">
         <div class="w-12 h-12 mx-auto rounded-2xl bg-gradient-to-tr from-brand-600 to-emerald-400 flex items-center justify-center text-white shadow-lg shadow-brand-500/25">
           <Clock class="w-7 h-7" />
         </div>
-        <h1 class="text-2xl font-bold tracking-tight text-slate-800">ChronoLog 时光足迹</h1>
-        <p class="text-xs text-slate-400">个人智能知识库、每日足迹与双模日历系统</p>
+        <h1 class="text-2xl font-bold tracking-tight cl-text">ChronoLog 时光足迹</h1>
+        <p class="text-xs cl-text-muted">个人智能知识库、每日足迹与双模日历系统</p>
       </div>
 
       <!-- 切换登录 / 注册 -->
-      <div class="flex rounded-xl bg-slate-100 p-1">
+      <div class="flex rounded-xl cl-subtle p-1">
         <button
           @click="isRegister = false"
           class="flex-1 py-1.5 rounded-lg text-xs font-semibold transition-all"
-          :class="!isRegister ? 'bg-white text-slate-800 shadow-sm' : 'text-slate-500 hover:text-slate-800'"
+          :class="!isRegister ? 'cl-card-solid cl-text shadow-sm' : 'cl-text-muted hover:cl-text'"
         >
           登录
         </button>
         <button
           @click="isRegister = true"
           class="flex-1 py-1.5 rounded-lg text-xs font-semibold transition-all"
-          :class="isRegister ? 'bg-white text-slate-800 shadow-sm' : 'text-slate-500 hover:text-slate-800'"
+          :class="isRegister ? 'cl-card-solid cl-text shadow-sm' : 'cl-text-muted hover:cl-text'"
         >
           注册
         </button>
@@ -31,21 +51,21 @@
       <!-- 表单 -->
       <form @submit.prevent="handleSubmit" class="space-y-4">
         <div>
-          <label class="block text-xs font-medium text-slate-600 mb-1">邮箱地址</label>
+          <label class="block text-xs font-medium cl-text-secondary mb-1">邮箱地址</label>
           <div class="relative">
             <input
               v-model="email"
               type="email"
               required
               placeholder="user@example.com"
-              class="w-full pl-10 pr-4 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm focus:bg-white focus:border-brand-500 focus:ring-2 focus:ring-brand-500/20 outline-none transition-all"
+              class="w-full pl-10 pr-4 py-2.5 cl-input rounded-xl text-sm outline-none transition-all"
             />
-            <Mail class="w-4 h-4 text-slate-400 absolute left-3.5 top-3" />
+            <Mail class="w-4 h-4 cl-text-muted absolute left-3.5 top-3" />
           </div>
         </div>
 
         <div>
-          <label class="block text-xs font-medium text-slate-600 mb-1">密码</label>
+          <label class="block text-xs font-medium cl-text-secondary mb-1">密码</label>
           <div class="relative">
             <input
               v-model="password"
@@ -53,26 +73,26 @@
               required
               minlength="6"
               placeholder="至少 6 位密码"
-              class="w-full pl-10 pr-4 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm focus:bg-white focus:border-brand-500 focus:ring-2 focus:ring-brand-500/20 outline-none transition-all"
+              class="w-full pl-10 pr-4 py-2.5 cl-input rounded-xl text-sm outline-none transition-all"
             />
-            <Lock class="w-4 h-4 text-slate-400 absolute left-3.5 top-3" />
+            <Lock class="w-4 h-4 cl-text-muted absolute left-3.5 top-3" />
           </div>
         </div>
 
         <div v-if="isRegister">
-          <label class="block text-xs font-medium text-slate-600 mb-1">管理员初始化密钥 (普通用户免填)</label>
+          <label class="block text-xs font-medium cl-text-secondary mb-1">管理员初始化密钥 (普通用户免填)</label>
           <div class="relative">
             <input
               v-model="adminKey"
               type="password"
               placeholder="普通用户留空；管理员请输入部署密钥"
-              class="w-full pl-10 pr-4 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm focus:bg-white focus:border-brand-500 focus:ring-2 focus:ring-brand-500/20 outline-none transition-all"
+              class="w-full pl-10 pr-4 py-2.5 cl-input rounded-xl text-sm outline-none transition-all"
             />
-            <ShieldCheck class="w-4 h-4 text-slate-400 absolute left-3.5 top-3" />
+            <ShieldCheck class="w-4 h-4 cl-text-muted absolute left-3.5 top-3" />
           </div>
         </div>
 
-        <div v-if="errorMsg" class="p-3 rounded-xl bg-red-50 text-red-600 text-xs flex items-center space-x-2 border border-red-200/60">
+        <div v-if="errorMsg" class="p-3 rounded-xl bg-red-500/10 text-red-600 dark:text-red-300 text-xs flex items-center space-x-2 border border-red-500/30">
           <AlertCircle class="w-4 h-4 shrink-0" />
           <span>{{ errorMsg }}</span>
         </div>
@@ -88,24 +108,24 @@
       </form>
 
       <!-- 移动端服务端地址配置（仅原生环境可见） -->
-      <div v-if="nativeApp" class="pt-2 border-t border-slate-100 space-y-2">
-        <div class="flex items-center justify-between text-[11px] text-slate-500">
+      <div v-if="nativeApp" class="pt-2 border-t cl-border-soft space-y-2">
+        <div class="flex items-center justify-between text-[11px] cl-text-muted">
           <span class="truncate pr-2">服务端：{{ currentServerUrl || '未配置' }}</span>
           <button
             type="button"
             @click="toggleServerEditor"
-            class="shrink-0 text-brand-600 hover:text-brand-700 font-medium"
+            class="shrink-0 cl-accent-text hover:opacity-80 font-medium"
           >
             {{ showServerEditor ? '收起' : '修改地址' }}
           </button>
         </div>
 
-        <div v-if="showServerEditor" class="space-y-2 p-3 rounded-xl bg-slate-50 border border-slate-200/80">
+        <div v-if="showServerEditor" class="space-y-2 p-3 rounded-xl cl-subtle border cl-border-soft">
           <input
             v-model="serverUrlInput"
             type="url"
             placeholder="例如 https://chronolog.uufang.space"
-            class="w-full px-3 py-2 bg-white border border-slate-200 rounded-lg text-xs focus:border-brand-500 focus:ring-2 focus:ring-brand-500/20 outline-none"
+            class="w-full px-3 py-2 cl-input rounded-lg text-xs outline-none"
           />
           <div class="flex items-center space-x-2">
             <button
@@ -118,16 +138,16 @@
             <button
               type="button"
               @click="resetServerUrl"
-              class="px-3 py-1.5 rounded-lg bg-white border border-slate-200 text-slate-600 hover:text-slate-800 text-xs transition-colors"
+              class="px-3 py-1.5 rounded-lg cl-card-solid cl-text-secondary border cl-border text-xs transition-colors"
             >
               恢复默认
             </button>
           </div>
-          <p v-if="serverNotice" class="text-[11px] text-emerald-600">{{ serverNotice }}</p>
+          <p v-if="serverNotice" class="text-[11px] text-emerald-600 dark:text-emerald-300">{{ serverNotice }}</p>
         </div>
       </div>
 
-      <div class="text-center text-[11px] text-slate-400">
+      <div class="text-center text-[11px] cl-text-muted">
         所有笔记均平铺存储为纯文本 Markdown，数据 100% 归个人所有
       </div>
     </div>
@@ -139,6 +159,7 @@ import { ref } from 'vue';
 import { useRouter, useRoute } from 'vue-router';
 import { Clock, Mail, Lock, AlertCircle, ArrowRight, ShieldCheck } from 'lucide-vue-next';
 import { useAuthStore } from '../stores/auth';
+import { THEME_OPTIONS, useThemeStore } from '../stores/theme';
 import {
   getApiErrorMessage,
   isNativePlatform,
@@ -149,6 +170,7 @@ import {
 const router = useRouter();
 const route = useRoute();
 const authStore = useAuthStore();
+const themeStore = useThemeStore();
 
 const isRegister = ref(false);
 const email = ref('');
@@ -196,7 +218,6 @@ async function handleSubmit() {
       await authStore.login(email.value, password.value);
     }
     const redirect = (route.query.redirect as string) || '';
-    // 严格安全校验：必须为以单个 / 开头且非 // 或包含 \ 的站内相对路径，防止开放重定向漏洞 (R3-04)
     if (redirect && redirect.startsWith('/') && !redirect.startsWith('//') && !redirect.includes('\\')) {
       router.push(redirect);
     } else {

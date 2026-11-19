@@ -125,6 +125,8 @@ export interface Note {
   tags: string[];
   reminders: Reminder[];
   polished_content: string;
+  unlock_at?: string;
+  mood?: string;
 }
 
 export interface TagCount {
@@ -141,6 +143,98 @@ export interface CalendarReminderDate {
 export interface CalendarSummary {
   active_dates: string[];
   reminder_dates: CalendarReminderDate[];
+}
+
+export interface HeatmapDay {
+  date: string;
+  notes_count: number;
+  reminders_count: number;
+  completed_count: number;
+  level: number;
+}
+
+export interface HeatmapSummary {
+  year: number;
+  days: HeatmapDay[];
+  total_notes: number;
+  active_days: number;
+  current_streak: number;
+  longest_streak: number;
+}
+
+export interface SerendipityResponse {
+  note: Note | null;
+  days_ago: number;
+  prompt_hint: string;
+}
+
+export interface InsightBadge {
+  id: string;
+  name: string;
+  description: string;
+  icon: string;
+  unlocked: boolean;
+  progress: number;
+  target: number;
+}
+
+export interface InsightsSummary {
+  total_notes: number;
+  total_words: number;
+  active_days: number;
+  current_streak: number;
+  longest_streak: number;
+  reminders_total: number;
+  reminders_completed: number;
+  completion_rate: number;
+  time_capsule_total: number;
+  time_capsule_locked: number;
+  time_capsule_unlocked: number;
+  mood_distribution: Record<string, number>;
+  peak_hour: number;
+  persona_title: string;
+  badges: InsightBadge[];
+}
+
+export interface AuthUserPayload {
+  token?: string;
+  email: string;
+  is_admin: boolean;
+  ntfy_topic?: string;
+  notify_channel?: string;
+  webhook_url?: string;
+  notify_email?: string;
+  timezone?: string;
+  daily_ai_quota?: number;
+  ai_calls_today?: number;
+  ai_mode?: string;
+  notifications_mode?: string;
+  created_at?: string;
+}
+
+export interface SystemUserSummary {
+  email: string;
+  is_admin: boolean;
+  notify_channel: string;
+  daily_ai_quota: number;
+  ai_calls_today: number;
+  is_disabled: boolean;
+  notes_count: number;
+  created_at: string;
+}
+
+export interface CreateNoteOptions {
+  unlock_at?: string;
+  mood?: string;
+}
+
+export interface UpdateNotePayload {
+  polished_content?: string;
+  tags?: string[];
+  reminders?: Reminder[];
+  unlock_at?: string;
+  mood?: string;
+  updated_at: string;
 }
 
 const apiClient = axios.create({
@@ -173,6 +267,12 @@ apiClient.interceptors.response.use(
       localStorage.removeItem('is_admin');
       localStorage.removeItem('ai_mode');
       localStorage.removeItem('notifications_mode');
+      localStorage.removeItem('notify_channel');
+      localStorage.removeItem('webhook_url');
+      localStorage.removeItem('notify_email');
+      localStorage.removeItem('timezone');
+      localStorage.removeItem('daily_ai_quota');
+      localStorage.removeItem('ai_calls_today');
       unauthorizedHandler?.();
       const currentRoute = router.currentRoute.value;
       if (currentRoute.path !== '/login') {
@@ -187,21 +287,55 @@ apiClient.interceptors.response.use(
 export default {
   // 认证
   register(email: string, password: string, adminKey?: string) {
-    return apiClient.post('/auth/register', { email, password, admin_key: adminKey || undefined });
+    return apiClient.post<AuthUserPayload & { token: string }>('/auth/register', {
+      email,
+      password,
+      admin_key: adminKey || undefined,
+    });
   },
   login(email: string, password: string) {
-    return apiClient.post('/auth/login', { email, password });
+    return apiClient.post<AuthUserPayload & { token: string }>('/auth/login', { email, password });
   },
   getMe() {
-    return apiClient.get('/auth/me');
+    return apiClient.get<AuthUserPayload>('/auth/me');
   },
-  updateSettings(data: { ntfy_topic: string }) {
-    return apiClient.put('/auth/settings', data);
+  updateSettings(data: {
+    ntfy_topic?: string;
+    notify_channel?: string;
+    webhook_url?: string;
+    notify_email?: string;
+    timezone?: string;
+  }) {
+    return apiClient.put<{
+      message: string;
+      ntfy_topic: string;
+      notify_channel: string;
+      webhook_url: string;
+      notify_email: string;
+      timezone: string;
+    }>('/auth/settings', data);
+  },
+  testNotify(data?: {
+    notify_channel?: string;
+    ntfy_topic?: string;
+    webhook_url?: string;
+    notify_email?: string;
+  }) {
+    return apiClient.post<{
+      status: string;
+      mode: string;
+      channel: string;
+      message: string;
+    }>('/auth/settings/test-notify', data || {});
   },
 
   // 笔记
-  createNote(rawContent: string) {
-    return apiClient.post<{ id: string; status: string }>('/notes', { raw_content: rawContent });
+  createNote(rawContent: string, options?: CreateNoteOptions) {
+    return apiClient.post<{ id: string; status: string }>('/notes', {
+      raw_content: rawContent,
+      ...(options?.unlock_at ? { unlock_at: options.unlock_at } : {}),
+      ...(options?.mood ? { mood: options.mood } : {}),
+    });
   },
   listNotes(params: { date?: string; tag?: string; keyword?: string; page?: number; limit?: number }) {
     return apiClient.get<{ items: Note[]; total: number; page: number; limit: number }>('/notes', { params });
@@ -209,7 +343,10 @@ export default {
   getNote(id: string) {
     return apiClient.get<Note>(`/notes/${id}`);
   },
-  updateNote(id: string, data: { polished_content?: string; tags?: string[]; reminders?: Reminder[]; updated_at: string }) {
+  getSerendipity() {
+    return apiClient.get<SerendipityResponse>('/notes/serendipity');
+  },
+  updateNote(id: string, data: UpdateNotePayload) {
     return apiClient.put<Note>(`/notes/${id}`, data);
   },
   deleteNote(id: string) {
@@ -228,9 +365,17 @@ export default {
     return apiClient.post<{ message: string; note_id: string; rem_id: string; updated_at: string; reminders: Reminder[] }>(`/notes/${noteId}/reminders/${remId}/reopen`);
   },
 
-  // 日历与标签
+  // 日历、热力图、洞察与标签
   getCalendarSummary(year?: number, month?: number) {
     return apiClient.get<CalendarSummary>('/calendar/summary', { params: { year, month } });
+  },
+  getHeatmap(year?: number) {
+    return apiClient.get<HeatmapSummary>('/calendar/heatmap', {
+      params: year ? { year } : undefined,
+    });
+  },
+  getInsights() {
+    return apiClient.get<InsightsSummary>('/stats/insights');
   },
   getTags() {
     return apiClient.get<{ tags: TagCount[] }>('/tags');
@@ -282,5 +427,19 @@ export default {
     model?: string;
   }) {
     return apiClient.post<{ status: string; latency_ms: number; reply: string }>('/system/ai-config/test', data || {});
+  },
+
+  // 用户账号与 AI 配额管理（管理员专属）
+  getSystemUsers() {
+    return apiClient.get<{ users: SystemUserSummary[]; total: number }>('/system/users');
+  },
+  updateUserQuota(data: { email: string; daily_ai_quota?: number; is_disabled?: boolean }) {
+    return apiClient.put<{
+      message: string;
+      email: string;
+      daily_ai_quota: number;
+      ai_calls_today: number;
+      is_disabled: boolean;
+    }>('/system/users/quota', data);
   },
 };

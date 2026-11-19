@@ -1,6 +1,12 @@
 import { defineStore } from 'pinia';
-import api, { getApiErrorMessage, Note } from '../api/client';
+import api, {
+  CreateNoteOptions,
+  getApiErrorMessage,
+  Note,
+  UpdateNotePayload,
+} from '../api/client';
 import { useCalendarStore } from './calendar';
+import { useAuthStore } from './auth';
 
 export const useNotesStore = defineStore('notes', {
   state: () => ({
@@ -13,15 +19,15 @@ export const useNotesStore = defineStore('notes', {
     searchKeyword: '',
     loading: false,
     errorMessage: '',
-  lastFailedMore: false,
-  requestId: 0,
+    lastFailedMore: false,
+    requestId: 0,
     selectedNote: null as Note | null,
-    pollingMap: {} as Record<string, number>, // noteID -> timer ID
+    pollingMap: {} as Record<string, number>,
   }),
   actions: {
     async fetchNotes(resetPage = true) {
-    const requestId = ++this.requestId;
-    this.lastFailedMore = false;
+      const requestId = ++this.requestId;
+      this.lastFailedMore = false;
       if (resetPage) {
         this.page = 1;
       }
@@ -35,18 +41,17 @@ export const useNotesStore = defineStore('notes', {
           page: this.page,
           limit: this.limit,
         });
-    if (requestId !== this.requestId) return;
+        if (requestId !== this.requestId) return;
         this.notes = res.data.items || [];
         this.total = res.data.total || 0;
 
-        // 对处于 processing 状态的笔记启动轻量轮询
         for (const note of this.notes) {
           if (note.processing_status === 'processing') {
             this.startPollingNote(note.id);
           }
         }
-      } catch (err: any) {
-    if (requestId !== this.requestId) return;
+      } catch (err: unknown) {
+        if (requestId !== this.requestId) return;
         console.error('获取笔记列表失败:', err);
         this.errorMessage = getApiErrorMessage(err, '加载笔记列表失败，请检查网络或后端服务');
       } finally {
@@ -57,9 +62,9 @@ export const useNotesStore = defineStore('notes', {
     async loadMore() {
       if (this.loading || this.notes.length >= this.total) return;
       const targetPage = this.page + 1;
-    const requestId = ++this.requestId;
-    this.errorMessage = '';
-    this.lastFailedMore = false;
+      const requestId = ++this.requestId;
+      this.errorMessage = '';
+      this.lastFailedMore = false;
       this.loading = true;
       try {
         const res = await api.listNotes({
@@ -69,16 +74,21 @@ export const useNotesStore = defineStore('notes', {
           page: targetPage,
           limit: this.limit,
         });
-    if (requestId !== this.requestId) return;
+        if (requestId !== this.requestId) return;
         const items = res.data.items || [];
-    const ids = new Set(this.notes.map(n => n.id));
-        this.notes.push(...items.filter(n => !ids.has(n.id)));
-    for (const n of items) if (n.processing_status === 'processing') this.startPollingNote(n.id);
+        const ids = new Set(this.notes.map((n) => n.id));
+        const newItems = items.filter((n) => !ids.has(n.id));
+        this.notes.push(...newItems);
+        for (const n of newItems) {
+          if (n.processing_status === 'processing') {
+            this.startPollingNote(n.id);
+          }
+        }
         this.total = res.data.total || 0;
         this.page = targetPage;
-      } catch (err: any) {
-    if (requestId !== this.requestId) return;
-    this.lastFailedMore = true;
+      } catch (err: unknown) {
+        if (requestId !== this.requestId) return;
+        this.lastFailedMore = true;
         console.error('加载更多失败:', err);
         this.errorMessage = getApiErrorMessage(err, '加载更多笔记失败');
       } finally {
@@ -86,29 +96,34 @@ export const useNotesStore = defineStore('notes', {
       }
     },
 
-  retryFetch() { return this.lastFailedMore ? this.loadMore() : this.fetchNotes(); },
+    retryFetch() {
+      return this.lastFailedMore ? this.loadMore() : this.fetchNotes();
+    },
 
-    async createNote(rawContent: string) {
-      const res = await api.createNote(rawContent);
+    async createNote(rawContent: string, options?: CreateNoteOptions) {
+      const res = await api.createNote(rawContent, options);
       const newId = res.data.id;
-      // 插入一条轻量本地临时条目
+      const nowIso = new Date().toISOString();
       const optimisticNote: Note = {
         id: newId,
-        created_at: new Date().toISOString(),
-        updated_at: new Date().toISOString(),
+        created_at: nowIso,
+        updated_at: nowIso,
         raw_content: rawContent,
         processing_status: 'processing',
         tags: [],
         reminders: [],
         polished_content: '',
+        unlock_at: options?.unlock_at || undefined,
+        mood: options?.mood || undefined,
       };
       this.notes.unshift(optimisticNote);
       this.total++;
       this.startPollingNote(newId);
 
-      // 联动刷新日历打点
       const calendarStore = useCalendarStore();
       calendarStore.fetchSummary();
+      calendarStore.fetchHeatmap();
+      calendarStore.fetchInsights();
 
       return res.data;
     },
@@ -117,7 +132,7 @@ export const useNotesStore = defineStore('notes', {
       if (this.pollingMap[noteId]) return;
 
       let count = 0;
-      const maxCount = 20; // 最多轮询 20 次 (约 30 秒)
+      const maxCount = 20;
       const timer = window.setInterval(async () => {
         count++;
         try {
@@ -133,10 +148,9 @@ export const useNotesStore = defineStore('notes', {
 
           if (updated.processing_status !== 'processing' || count >= maxCount) {
             this.stopPollingNote(noteId);
-            // AI 处理完毕，刷新日历与标签
             const calendarStore = useCalendarStore();
-            calendarStore.fetchSummary();
-            calendarStore.fetchTags();
+            calendarStore.refreshAllLinkedStats();
+            useAuthStore().fetchMe();
           }
         } catch {
           this.stopPollingNote(noteId);
@@ -162,10 +176,7 @@ export const useNotesStore = defineStore('notes', {
       }
       this.stopPollingNote(id);
 
-      // 联动刷新日历与标签
-      const calendarStore = useCalendarStore();
-      calendarStore.fetchSummary();
-      calendarStore.fetchTags();
+      useCalendarStore().refreshAllLinkedStats();
     },
 
     async retryNote(id: string) {
@@ -173,6 +184,7 @@ export const useNotesStore = defineStore('notes', {
       const idx = this.notes.findIndex((n) => n.id === id);
       if (idx !== -1) {
         this.notes[idx].processing_status = 'processing';
+        this.notes[idx].failure_reason = '';
       }
       this.startPollingNote(id);
     },
@@ -188,15 +200,13 @@ export const useNotesStore = defineStore('notes', {
           note.reminders = res.data.reminders;
         } else {
           const rem = note.reminders.find((r) => r.id === remId);
-          if (rem) {
-            rem.status = 'completed';
-          }
+          if (rem) rem.status = 'completed';
         }
       }
-
-      // 联动刷新日历提醒圆点
       const calendarStore = useCalendarStore();
       calendarStore.fetchSummary();
+      calendarStore.fetchHeatmap();
+      calendarStore.fetchInsights();
     },
 
     async cancelReminder(noteId: string, remId: string) {
@@ -210,15 +220,13 @@ export const useNotesStore = defineStore('notes', {
           note.reminders = res.data.reminders;
         } else {
           const rem = note.reminders.find((r) => r.id === remId);
-          if (rem) {
-            rem.status = 'cancelled';
-          }
+          if (rem) rem.status = 'cancelled';
         }
       }
-
-      // 联动刷新日历提醒圆点
       const calendarStore = useCalendarStore();
       calendarStore.fetchSummary();
+      calendarStore.fetchHeatmap();
+      calendarStore.fetchInsights();
     },
 
     async reopenReminder(noteId: string, remId: string) {
@@ -232,23 +240,17 @@ export const useNotesStore = defineStore('notes', {
           note.reminders = res.data.reminders;
         } else {
           const rem = note.reminders.find((r) => r.id === remId);
-          if (rem) {
-            rem.status = 'pending';
-          }
+          if (rem) rem.status = 'pending';
         }
       }
-
-      // 联动刷新日历提醒圆点
       const calendarStore = useCalendarStore();
       calendarStore.fetchSummary();
+      calendarStore.fetchHeatmap();
+      calendarStore.fetchInsights();
     },
 
-    async updateNote(id: string, polishedContent: string, tags: string[], updatedAt: string) {
-      const res = await api.updateNote(id, {
-        polished_content: polishedContent,
-        tags: tags,
-        updated_at: updatedAt,
-      });
+    async updateNote(id: string, payload: UpdateNotePayload) {
+      const res = await api.updateNote(id, payload);
       const updated = res.data;
       const idx = this.notes.findIndex((n) => n.id === id);
       if (idx !== -1) {
@@ -257,10 +259,7 @@ export const useNotesStore = defineStore('notes', {
       if (this.selectedNote?.id === id) {
         this.selectedNote = updated;
       }
-      // 联动刷新日历与标签
-      const calendarStore = useCalendarStore();
-      calendarStore.fetchSummary();
-      calendarStore.fetchTags();
+      useCalendarStore().refreshAllLinkedStats();
       return updated;
     },
 
