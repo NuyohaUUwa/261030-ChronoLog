@@ -118,6 +118,9 @@ export const useNotesStore = defineStore('notes', {
       }
       const isUnfilteredFirstPage =
         !this.selectedDate && !this.selectedTag && !this.searchKeyword && this.page === 1;
+      const wasOfflineMode = this.offlineMode;
+      this.offlineMode = false;
+      this.offlineCachedAt = '';
       this.loading = true;
       this.errorMessage = '';
       const email = useAuthStore().email;
@@ -162,6 +165,10 @@ export const useNotesStore = defineStore('notes', {
             this.offlineMode = true;
             this.offlineCachedAt = cached.cachedAt;
           }
+        } else if (wasOfflineMode || this.selectedDate || this.selectedTag || this.searchKeyword) {
+          // 防止离线缓存或旧列表与当前筛选条件错位展示
+          this.notes = [];
+          this.total = 0;
         }
       } finally {
         if (requestId === this.requestId) this.loading = false;

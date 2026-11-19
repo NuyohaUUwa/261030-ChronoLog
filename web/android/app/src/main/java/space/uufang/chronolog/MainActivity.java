@@ -41,6 +41,7 @@ public class MainActivity extends BridgeActivity {
     private Boolean lastStatusBarDark = null;
     private String lastStatusBarColorHex = null;
 
+    private final Object notifyLock = new Object();
     private String pendingNotifyTitle = null;
     private String pendingNotifyBody = null;
     private String pendingNotifyNoteId = null;
@@ -80,13 +81,18 @@ public class MainActivity extends BridgeActivity {
         if (requestCode == REQ_POST_NOTIFICATIONS) {
             boolean granted =
                 grantResults.length > 0 && grantResults[0] == PackageManager.PERMISSION_GRANTED;
-            if (granted && (pendingNotifyTitle != null || pendingNotifyBody != null)) {
-                String title = pendingNotifyTitle;
-                String body = pendingNotifyBody;
-                String noteId = pendingNotifyNoteId;
+            String title;
+            String body;
+            String noteId;
+            synchronized (notifyLock) {
+                title = pendingNotifyTitle;
+                body = pendingNotifyBody;
+                noteId = pendingNotifyNoteId;
                 pendingNotifyTitle = null;
                 pendingNotifyBody = null;
                 pendingNotifyNoteId = null;
+            }
+            if (granted && (title != null || body != null)) {
                 postNativeNotificationInternal(title, body, noteId);
             }
         }
@@ -346,9 +352,11 @@ public class MainActivity extends BridgeActivity {
         @JavascriptInterface
         public boolean showNativeNotification(String title, String body, String noteId) {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && !isNotificationPermissionGranted()) {
-                pendingNotifyTitle = title;
-                pendingNotifyBody = body;
-                pendingNotifyNoteId = noteId;
+                synchronized (notifyLock) {
+                    pendingNotifyTitle = title;
+                    pendingNotifyBody = body;
+                    pendingNotifyNoteId = noteId;
+                }
                 requestPostNotificationsPermission();
                 return false;
             }

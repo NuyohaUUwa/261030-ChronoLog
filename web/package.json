@@ -11,6 +11,9 @@
     "cap:sync": "cap sync android",
     "android:sync:debug": "npm run build:android:debug && cap sync android",
     "android:sync:release": "npm run build:android:release && cap sync android",
+    "android:apk:debug": "npm run android:sync:debug && cd android && gradlew.bat assembleDebug --no-daemon",
+    "android:apk:release": "npm run android:sync:release && cd android && gradlew.bat assembleRelease --no-daemon",
+    "build:android:apks": "npm run android:apk:debug && npm run android:apk:release",
     "preview": "vite preview"
   },
   "dependencies": {
