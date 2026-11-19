@@ -95,6 +95,25 @@ func AuthMiddleware(secret string) gin.HandlerFunc {
 	}
 }
 
+// ActiveAccountMiddleware 拦截已被管理员停用的账号（返回 403 ACCOUNT_DISABLED）
+func ActiveAccountMiddleware(isDisabledFn func(email string) bool) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		if isDisabledFn != nil {
+			email := c.GetString("user_email")
+			if email != "" && isDisabledFn(email) {
+				c.AbortWithStatusJSON(http.StatusForbidden, gin.H{
+					"error": gin.H{
+						"code":    "ACCOUNT_DISABLED",
+						"message": "该账号已被管理员停用",
+					},
+				})
+				return
+			}
+		}
+		c.Next()
+	}
+}
+
 // AdminRequired 管理员权限保护中间件
 func AdminRequired() gin.HandlerFunc {
 	return func(c *gin.Context) {

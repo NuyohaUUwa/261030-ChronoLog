@@ -2,6 +2,7 @@ package api
 
 import (
 	"context"
+	"errors"
 	"log"
 	"net/http"
 	"strings"
@@ -227,5 +228,117 @@ func (h *SystemHandler) TestAIConfig(c *gin.Context) {
 		"status":     "ok",
 		"latency_ms": latency,
 		"reply":      reply,
+	})
+}
+
+type SystemUserSummary struct {
+	Email         string    `json:"email"`
+	IsAdmin       bool      `json:"is_admin"`
+	NotifyChannel string    `json:"notify_channel"`
+	DailyAIQuota  int       `json:"daily_ai_quota"`
+	AICallsToday  int       `json:"ai_calls_today"`
+	IsDisabled    bool      `json:"is_disabled"`
+	NotesCount    int       `json:"notes_count"`
+	CreatedAt     time.Time `json:"created_at"`
+}
+
+// ListUsers 获取所有注册账号列表、AI 配额及笔记数量（管理员专属）
+func (h *SystemHandler) ListUsers(c *gin.Context) {
+	users, err := h.accountStore.ListUsers()
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": gin.H{"code": "DB_ERROR", "message": err.Error()}})
+		return
+	}
+
+	items := make([]SystemUserSummary, 0, len(users))
+	for _, u := range users {
+		userLoc := h.accountStore.LoadUserLocation(u.Email, h.cfg.Location)
+		todayStr := time.Now().In(userLoc).Format("2006-01-02")
+
+		notesCount := 0
+		if idx, err := h.indexMgr.GetUserIndex(u.Email); err == nil {
+			if count, countErr := idx.GetTotalCount(); countErr == nil {
+				notesCount = count
+			}
+		}
+
+		items = append(items, SystemUserSummary{
+			Email:         u.Email,
+			IsAdmin:       h.cfg.IsAdmin(u.Email),
+			NotifyChannel: u.NotifyChannel,
+			DailyAIQuota:  u.DailyAIQuota,
+			AICallsToday:  storage.EffectiveAICallsToday(u, todayStr),
+			IsDisabled:    u.IsDisabled,
+			NotesCount:    notesCount,
+			CreatedAt:     u.CreatedAt,
+		})
+	}
+
+	c.JSON(http.StatusOK, gin.H{
+		"users": items,
+		"total": len(items),
+	})
+}
+
+type UpdateUserQuotaRequest struct {
+	Email        string `json:"email" binding:"required"`
+	DailyAIQuota *int   `json:"daily_ai_quota"`
+	IsDisabled   *bool  `json:"is_disabled"`
+}
+
+// UpdateUserQuota 动态调整指定账号的每日 AI 配额与启停状态（管理员专属）
+// daily_ai_quota 约定: >0 为每日调用上限，0 表示禁用该账号自动 AI 处理，-1 表示不限配额。
+func (h *SystemHandler) UpdateUserQuota(c *gin.Context) {
+	var req UpdateUserQuotaRequest
+	if err := c.ShouldBindJSON(&req); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": gin.H{"code": "INVALID_PARAMS", "message": "请求参数不合法"}})
+		return
+	}
+
+	email := strings.ToLower(strings.TrimSpace(req.Email))
+	existing, err := h.accountStore.GetUserByEmail(email)
+	if err != nil {
+		if errors.Is(err, storage.ErrUserNotFound) {
+			c.JSON(http.StatusNotFound, gin.H{"error": gin.H{"code": "USER_NOT_FOUND", "message": "目标账号不存在"}})
+			return
+		}
+		c.JSON(http.StatusInternalServerError, gin.H{"error": gin.H{"code": "DB_ERROR", "message": err.Error()}})
+		return
+	}
+
+	dailyQuota := existing.DailyAIQuota
+	if req.DailyAIQuota != nil {
+		if *req.DailyAIQuota < -1 {
+			c.JSON(http.StatusBadRequest, gin.H{"error": gin.H{"code": "INVALID_PARAMS", "message": "daily_ai_quota 不能小于 -1（-1 表示不限，0 表示禁用自动 AI，>0 表示每日上限）"}})
+			return
+		}
+		dailyQuota = *req.DailyAIQuota
+	}
+
+	isDisabled := existing.IsDisabled
+	if req.IsDisabled != nil {
+		isDisabled = *req.IsDisabled
+	}
+
+	if err := h.accountStore.UpdateUserQuotaAndStatus(email, dailyQuota, isDisabled); err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": gin.H{"code": "DB_ERROR", "message": err.Error()}})
+		return
+	}
+
+	updated, err := h.accountStore.GetUserByEmail(email)
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": gin.H{"code": "DB_ERROR", "message": err.Error()}})
+		return
+	}
+
+	userLoc := h.accountStore.LoadUserLocation(updated.Email, h.cfg.Location)
+	todayStr := time.Now().In(userLoc).Format("2006-01-02")
+
+	c.JSON(http.StatusOK, gin.H{
+		"message":        "账号配额与状态已更新",
+		"email":          updated.Email,
+		"daily_ai_quota": updated.DailyAIQuota,
+		"ai_calls_today": storage.EffectiveAICallsToday(updated, todayStr),
+		"is_disabled":    updated.IsDisabled,
 	})
 }

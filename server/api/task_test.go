@@ -48,7 +48,7 @@ func TestTaskAndEditIsolation(t *testing.T) {
 			ai := &controlledAI{started: make(chan struct{}), release: make(chan struct{}), fail: scenario == "old-failure"}
 			indexMgr := storage.NewIndexManager(dir)
 			defer indexMgr.Close()
-			h := NewNotesHandler(cfg, md, indexMgr, ai, pm)
+			h := NewNotesHandler(cfg, md, indexMgr, nil, ai, pm)
 			n, err := md.SaveNoteRaw("a@test.local", "原稿", loc)
 			if err != nil {
 				t.Fatal(err)

@@ -70,13 +70,14 @@ func main() {
 	}
 	dynamicLLMClient := llm.NewDynamicClient(baseLLMClient)
 
-	// 5. 初始化通知派发器与定时轮询调度器
+	// 5. 初始化多渠道通知分发器与定时轮询调度器
+	dispatcher := scheduler.NewDispatcherFromConfig(cfg)
 	var notificationSender scheduler.NotificationSender
 	if cfg.Notifications.Mode == "remote" {
-		if cfg.Notifications.Channel == "bark" {
-			notificationSender = scheduler.NewBarkSender(cfg.Notifications.BarkServer)
-		} else {
+		if cfg.Notifications.Channel == "ntfy" {
 			notificationSender = scheduler.NewNtfySender(cfg.Notifications.NtfyServer)
+		} else {
+			notificationSender = scheduler.NewBarkSender(cfg.Notifications.BarkServer)
 		}
 	} else {
 		notificationSender = &scheduler.MockSender{}
@@ -92,6 +93,7 @@ func main() {
 		cfg.Location,
 		time.Duration(cfg.Notifications.CheckIntervalSeconds)*time.Second,
 	)
+	cronScheduler.SetDispatcher(dispatcher)
 	cronScheduler.Start()
 	defer cronScheduler.Stop()
 
@@ -106,14 +108,19 @@ func main() {
 	r.Use(newCORSMiddleware(cfg.Server.AllowedOrigins))
 
 	// 初始化 API 处理器
-	authHandler := api.NewAuthHandler(cfg, accountStore)
-	notesHandler := api.NewNotesHandler(cfg, mdStore, indexMgr, dynamicLLMClient, promptMgr)
-	calendarHandler := api.NewCalendarHandler(cfg, indexMgr)
+	authHandler := api.NewAuthHandler(cfg, accountStore, dispatcher)
+	notesHandler := api.NewNotesHandler(cfg, mdStore, indexMgr, accountStore, dynamicLLMClient, promptMgr)
+	calendarHandler := api.NewCalendarHandler(cfg, indexMgr, accountStore)
 	promptsHandler := api.NewPromptsHandler(cfg, promptMgr, dynamicLLMClient, indexMgr)
 	systemHandler := api.NewSystemHandler(cfg, accountStore, mdStore, indexMgr, dynamicLLMClient)
 
 	// 启动后台自愈检查（索引完整性校验与未决 AI 任务重试）
 	runStartupRecovery(cfg, accountStore, mdStore, indexMgr, notesHandler)
+
+	// 启动实时文件系统监听同步（外部增删改 .md 文件自动更新索引）
+	fileWatcher := storage.NewFileWatcher(cfg.Storage.DataDir, mdStore, indexMgr, accountStore, cfg.Location, 2*time.Second)
+	fileWatcher.Start()
+	defer fileWatcher.Stop()
 
 	// API 路由组
 	apiV1 := r.Group("/api/v1")
@@ -132,17 +139,23 @@ func main() {
 		apiV1.POST("/auth/register", authHandler.Register)
 		apiV1.POST("/auth/login", authHandler.Login)
 
-		// 业务接口（需 JWT 认证）
+		// 业务接口（需 JWT 认证且账号未被停用）
 		authRequired := apiV1.Group("")
 		authRequired.Use(auth.AuthMiddleware(cfg.Auth.JWTSecret))
+		authRequired.Use(auth.ActiveAccountMiddleware(func(email string) bool {
+			u, err := accountStore.GetUserByEmail(email)
+			return err == nil && u.IsDisabled
+		}))
 		{
 			// 用户信息与设置
 			authRequired.GET("/auth/me", authHandler.GetMe)
 			authRequired.PUT("/auth/settings", authHandler.UpdateSettings)
+			authRequired.POST("/auth/settings/test-notify", authHandler.TestNotify)
 
 			// 随手记与回顾
 			authRequired.POST("/notes", notesHandler.CreateNote)
 			authRequired.GET("/notes", notesHandler.ListNotes)
+			authRequired.GET("/notes/serendipity", notesHandler.GetSerendipity)
 			authRequired.GET("/notes/:id", notesHandler.GetNote)
 			authRequired.PUT("/notes/:id", notesHandler.UpdateNote)
 			authRequired.DELETE("/notes/:id", notesHandler.DeleteNote)
@@ -151,8 +164,10 @@ func main() {
 			authRequired.POST("/notes/:id/reminders/:rem_id/cancel", notesHandler.CancelReminder)
 			authRequired.POST("/notes/:id/reminders/:rem_id/reopen", notesHandler.ReopenReminder)
 
-			// 双模日历与标签
+			// 双模日历、热力图、统计洞察与标签
 			authRequired.GET("/calendar/summary", calendarHandler.GetSummary)
+			authRequired.GET("/calendar/heatmap", calendarHandler.GetHeatmap)
+			authRequired.GET("/stats/insights", calendarHandler.GetInsights)
 			authRequired.GET("/tags", calendarHandler.GetTags)
 
 			// 提示词管理与调优（需管理员权限）
@@ -166,6 +181,8 @@ func main() {
 				adminRequired.GET("/system/ai-config", systemHandler.GetAIConfig)
 				adminRequired.PUT("/system/ai-config", systemHandler.UpdateAIConfig)
 				adminRequired.POST("/system/ai-config/test", systemHandler.TestAIConfig)
+				adminRequired.GET("/system/users", systemHandler.ListUsers)
+				adminRequired.PUT("/system/users/quota", systemHandler.UpdateUserQuota)
 			}
 		}
 	}

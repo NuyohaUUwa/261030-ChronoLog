@@ -35,9 +35,14 @@ ai:
 
 notifications:
   mode: "mock" # mock | remote
-  channel: "bark" # bark | ntfy (优先支持单一实用渠道 Bark 或 Ntfy)
+  channel: "bark" # bark | ntfy | webhook | email
   bark_server: "https://api.day.app" # Bark 服务端地址（默认官方节点）
   ntfy_server: "https://ntfy.sh"
+  smtp_host: "" # SMTP 主机（如 smtp.qq.com），环境变量 SMTP_HOST 覆盖
+  smtp_port: 587 # SMTP 端口，环境变量 SMTP_PORT 覆盖
+  smtp_user: "" # SMTP 账号，环境变量 SMTP_USER 覆盖
+  smtp_pass: "" # SMTP 密码/授权码，环境变量 SMTP_PASS 覆盖；真实值不得提交
+  smtp_from: "" # 发件人地址，环境变量 SMTP_FROM 覆盖
   app_base_url: "https://chronolog.uufang.space" # 用于通知推送的直达深链基地址
   check_interval_seconds: 60
 

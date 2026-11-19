@@ -4,11 +4,14 @@ import (
 	"database/sql"
 	"encoding/json"
 	"fmt"
+	"math"
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
 	"sync"
 	"time"
+	"unicode"
 
 	_ "modernc.org/sqlite"
 )
@@ -35,6 +38,51 @@ type CalendarSummary struct {
 type TagCount struct {
 	Tag   string `json:"tag"`
 	Count int    `json:"count"`
+}
+
+type HeatmapDay struct {
+	Date           string `json:"date"`
+	NotesCount     int    `json:"notes_count"`
+	RemindersCount int    `json:"reminders_count"`
+	CompletedCount int    `json:"completed_count"`
+	Level          int    `json:"level"`
+}
+
+type HeatmapSummary struct {
+	Year          int          `json:"year"`
+	Days          []HeatmapDay `json:"days"`
+	TotalNotes    int          `json:"total_notes"`
+	ActiveDays    int          `json:"active_days"`
+	CurrentStreak int          `json:"current_streak"`
+	LongestStreak int          `json:"longest_streak"`
+}
+
+type InsightBadge struct {
+	ID          string `json:"id"`
+	Name        string `json:"name"`
+	Description string `json:"description"`
+	Icon        string `json:"icon"`
+	Unlocked    bool   `json:"unlocked"`
+	Progress    int    `json:"progress"`
+	Target      int    `json:"target"`
+}
+
+type InsightsSummary struct {
+	TotalNotes          int            `json:"total_notes"`
+	TotalWords          int            `json:"total_words"`
+	ActiveDays          int            `json:"active_days"`
+	CurrentStreak       int            `json:"current_streak"`
+	LongestStreak       int            `json:"longest_streak"`
+	RemindersTotal      int            `json:"reminders_total"`
+	RemindersCompleted  int            `json:"reminders_completed"`
+	CompletionRate      float64        `json:"completion_rate"`
+	TimeCapsuleTotal    int            `json:"time_capsule_total"`
+	TimeCapsuleLocked   int            `json:"time_capsule_locked"`
+	TimeCapsuleUnlocked int            `json:"time_capsule_unlocked"`
+	MoodDistribution    map[string]int `json:"mood_distribution"`
+	PeakHour            int            `json:"peak_hour"`
+	PersonaTitle        string         `json:"persona_title"`
+	Badges              []InsightBadge `json:"badges"`
 }
 
 type UserIndex struct {
@@ -102,7 +150,9 @@ func (m *IndexManager) GetUserIndex(email string) (*UserIndex, error) {
 		raw_content TEXT NOT NULL,
 		polished_content TEXT NOT NULL,
 		tags_json TEXT NOT NULL,
-		reminders_json TEXT NOT NULL
+		reminders_json TEXT NOT NULL,
+		unlock_at TEXT NOT NULL DEFAULT '',
+		mood TEXT NOT NULL DEFAULT ''
 	);
 
 	CREATE INDEX IF NOT EXISTS idx_notes_date ON notes_meta(date_str);
@@ -120,6 +170,18 @@ func (m *IndexManager) GetUserIndex(email string) (*UserIndex, error) {
 	if _, err := db.Exec(schemaSQL); err != nil {
 		db.Close()
 		return nil, fmt.Errorf("初始化 notes_meta 表与 FTS5 失败: %w", err)
+	}
+
+	migrations := []struct {
+		column string
+		def    string
+	}{
+		{"unlock_at", "TEXT NOT NULL DEFAULT ''"},
+		{"mood", "TEXT NOT NULL DEFAULT ''"},
+	}
+	if err := ensureTableColumns(db, "notes_meta", migrations); err != nil {
+		db.Close()
+		return nil, fmt.Errorf("迁移 notes_meta 表结构失败: %w", err)
 	}
 
 	idx := &UserIndex{
@@ -158,8 +220,8 @@ func (u *UserIndex) IndexNote(note *Note, loc *time.Location) error {
 
 	// 插入或更新元数据
 	metaStmt := `
-	INSERT INTO notes_meta (id, created_at, date_str, updated_at, processing_status, failure_reason, raw_content, polished_content, tags_json, reminders_json)
-	VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+	INSERT INTO notes_meta (id, created_at, date_str, updated_at, processing_status, failure_reason, raw_content, polished_content, tags_json, reminders_json, unlock_at, mood)
+	VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 	ON CONFLICT(id) DO UPDATE SET
 		created_at = excluded.created_at,
 		date_str = excluded.date_str,
@@ -169,9 +231,11 @@ func (u *UserIndex) IndexNote(note *Note, loc *time.Location) error {
 		raw_content = excluded.raw_content,
 		polished_content = excluded.polished_content,
 		tags_json = excluded.tags_json,
-		reminders_json = excluded.reminders_json;
+		reminders_json = excluded.reminders_json,
+		unlock_at = excluded.unlock_at,
+		mood = excluded.mood;
 	`
-	if _, err := tx.Exec(metaStmt, note.ID, note.CreatedAt, dateStr, note.UpdatedAt, note.ProcessingStatus, note.FailureReason, note.RawContent, note.PolishedContent, string(tagsJSON), string(remindersJSON)); err != nil {
+	if _, err := tx.Exec(metaStmt, note.ID, note.CreatedAt, dateStr, note.UpdatedAt, note.ProcessingStatus, note.FailureReason, note.RawContent, note.PolishedContent, string(tagsJSON), string(remindersJSON), note.UnlockAt, note.Mood); err != nil {
 		return fmt.Errorf("写入 notes_meta 失败: %w", err)
 	}
 
@@ -236,9 +300,13 @@ func (u *UserIndex) QueryNotes(filter NoteFilter) ([]*Note, int, error) {
 	}
 
 	if filter.Tag != "" {
-		// 检索包含指定 tag 的记录（支持父子层级前缀匹配）
-		conditions = append(conditions, "m.tags_json LIKE ?")
-		args = append(args, "%"+filter.Tag+"%")
+		// 检索包含指定 tag 的记录（精确标签匹配、多层级子标签前缀匹配，并保持对已有子串的兼容）
+		escapedTag := escapeLikeWith(filter.Tag, "!")
+		exactPattern := `%"` + escapedTag + `"%`
+		prefixPattern := `%"` + escapedTag + `/%`
+		compatPattern := `%` + escapedTag + `%`
+		conditions = append(conditions, "(m.tags_json LIKE ? ESCAPE '!' OR m.tags_json LIKE ? ESCAPE '!' OR m.tags_json LIKE ? ESCAPE '!')")
+		args = append(args, exactPattern, prefixPattern, compatPattern)
 	}
 
 	fromClause := "notes_meta m"
@@ -275,7 +343,7 @@ func (u *UserIndex) QueryNotes(filter NoteFilter) ([]*Note, int, error) {
 	}
 
 	// 查询分页数据
-	dataQuery := fmt.Sprintf("SELECT m.id, m.created_at, m.updated_at, m.processing_status, m.failure_reason, m.raw_content, m.polished_content, m.tags_json, m.reminders_json FROM %s%s ORDER BY m.created_at DESC, m.id DESC LIMIT ? OFFSET ?", fromClause, whereClause)
+	dataQuery := fmt.Sprintf("SELECT m.id, m.created_at, m.updated_at, m.processing_status, m.failure_reason, m.raw_content, m.polished_content, m.tags_json, m.reminders_json, m.unlock_at, m.mood FROM %s%s ORDER BY m.created_at DESC, m.id DESC LIMIT ? OFFSET ?", fromClause, whereClause)
 	queryArgs := append(args, filter.Limit, offset)
 
 	rows, err := u.db.Query(dataQuery, queryArgs...)
@@ -288,7 +356,7 @@ func (u *UserIndex) QueryNotes(filter NoteFilter) ([]*Note, int, error) {
 	for rows.Next() {
 		var n Note
 		var tagsJSON, remindersJSON string
-		if err := rows.Scan(&n.ID, &n.CreatedAt, &n.UpdatedAt, &n.ProcessingStatus, &n.FailureReason, &n.RawContent, &n.PolishedContent, &tagsJSON, &remindersJSON); err != nil {
+		if err := rows.Scan(&n.ID, &n.CreatedAt, &n.UpdatedAt, &n.ProcessingStatus, &n.FailureReason, &n.RawContent, &n.PolishedContent, &tagsJSON, &remindersJSON, &n.UnlockAt, &n.Mood); err != nil {
 			return nil, 0, err
 		}
 		_ = json.Unmarshal([]byte(tagsJSON), &n.Tags)
@@ -461,10 +529,10 @@ func (u *UserIndex) RebuildIndex(notes []*Note, loc *time.Location) error {
 		tagsText := strings.Join(note.Tags, " ")
 
 		metaStmt := `
-		INSERT INTO notes_meta (id, created_at, date_str, updated_at, processing_status, failure_reason, raw_content, polished_content, tags_json, reminders_json)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+		INSERT INTO notes_meta (id, created_at, date_str, updated_at, processing_status, failure_reason, raw_content, polished_content, tags_json, reminders_json, unlock_at, mood)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 		`
-		if _, err := tx.Exec(metaStmt, note.ID, note.CreatedAt, dateStr, note.UpdatedAt, note.ProcessingStatus, note.FailureReason, note.RawContent, note.PolishedContent, string(tagsJSON), string(remindersJSON)); err != nil {
+		if _, err := tx.Exec(metaStmt, note.ID, note.CreatedAt, dateStr, note.UpdatedAt, note.ProcessingStatus, note.FailureReason, note.RawContent, note.PolishedContent, string(tagsJSON), string(remindersJSON), note.UnlockAt, note.Mood); err != nil {
 			return err
 		}
 
@@ -499,4 +567,368 @@ func (u *UserIndex) GetTotalCount() (int, error) {
 	var count int
 	err := u.db.QueryRow("SELECT COUNT(*) FROM notes_meta").Scan(&count)
 	return count, err
+}
+
+// ListAllMetaNotes 从索引读取全部笔记元数据（按创建时间倒序）
+func (u *UserIndex) ListAllMetaNotes() ([]*Note, error) {
+	u.mu.RLock()
+	defer u.mu.RUnlock()
+	return u.listAllMetaNotesLocked()
+}
+
+func (u *UserIndex) listAllMetaNotesLocked() ([]*Note, error) {
+	rows, err := u.db.Query(`SELECT id, created_at, updated_at, processing_status, failure_reason, raw_content, polished_content, tags_json, reminders_json, unlock_at, mood FROM notes_meta ORDER BY created_at DESC, id DESC`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	notes := make([]*Note, 0)
+	for rows.Next() {
+		var n Note
+		var tagsJSON, remindersJSON string
+		if err := rows.Scan(&n.ID, &n.CreatedAt, &n.UpdatedAt, &n.ProcessingStatus, &n.FailureReason, &n.RawContent, &n.PolishedContent, &tagsJSON, &remindersJSON, &n.UnlockAt, &n.Mood); err != nil {
+			return nil, err
+		}
+		_ = json.Unmarshal([]byte(tagsJSON), &n.Tags)
+		_ = json.Unmarshal([]byte(remindersJSON), &n.Reminders)
+		if n.Tags == nil {
+			n.Tags = []string{}
+		}
+		if n.Reminders == nil {
+			n.Reminders = []Reminder{}
+		}
+		notes = append(notes, &n)
+	}
+	return notes, rows.Err()
+}
+
+// GetHeatmap 生成指定年份的每日记事与待办热力图
+func (u *UserIndex) GetHeatmap(year int, loc *time.Location, now time.Time) (*HeatmapSummary, error) {
+	u.mu.RLock()
+	defer u.mu.RUnlock()
+
+	if loc == nil {
+		loc = time.Local
+	}
+	notes, err := u.listAllMetaNotesLocked()
+	if err != nil {
+		return nil, err
+	}
+
+	allActiveDates := make(map[string]bool)
+	yearActiveDates := make(map[string]bool)
+	yearNoteCounts := make(map[string]int)
+	yearReminderCounts := make(map[string]int)
+	yearCompletedCounts := make(map[string]int)
+	totalNotes := 0
+
+	for _, n := range notes {
+		if t, err := time.Parse(time.RFC3339, n.CreatedAt); err == nil {
+			lt := t.In(loc)
+			dateStr := lt.Format("2006-01-02")
+			allActiveDates[dateStr] = true
+			if lt.Year() == year {
+				yearActiveDates[dateStr] = true
+				yearNoteCounts[dateStr]++
+				totalNotes++
+			}
+		}
+		for _, r := range n.Reminders {
+			if rt, err := time.Parse(time.RFC3339, r.RemindAt); err == nil {
+				lrt := rt.In(loc)
+				if lrt.Year() == year {
+					rDateStr := lrt.Format("2006-01-02")
+					yearReminderCounts[rDateStr]++
+					if r.Status == "completed" {
+						yearCompletedCounts[rDateStr]++
+					}
+				}
+			}
+		}
+	}
+
+	days := make([]HeatmapDay, 0, 366)
+	for cur := time.Date(year, 1, 1, 0, 0, 0, 0, time.UTC); cur.Year() == year; cur = cur.AddDate(0, 0, 1) {
+		ds := cur.Format("2006-01-02")
+		nc := yearNoteCounts[ds]
+		days = append(days, HeatmapDay{
+			Date:           ds,
+			NotesCount:     nc,
+			RemindersCount: yearReminderCounts[ds],
+			CompletedCount: yearCompletedCounts[ds],
+			Level:          heatmapLevel(nc),
+		})
+	}
+
+	_, longestInYear := computeStreaks(yearActiveDates, now.In(loc))
+	currentStreak := 0
+	if year == now.In(loc).Year() {
+		currentStreak, _ = computeStreaks(allActiveDates, now.In(loc))
+	}
+
+	return &HeatmapSummary{
+		Year:          year,
+		Days:          days,
+		TotalNotes:    totalNotes,
+		ActiveDays:    len(yearActiveDates),
+		CurrentStreak: currentStreak,
+		LongestStreak: longestInYear,
+	}, nil
+}
+
+// GetInsights 生成当前用户的全景统计洞察与成就徽章
+func (u *UserIndex) GetInsights(loc *time.Location, now time.Time) (*InsightsSummary, error) {
+	u.mu.RLock()
+	defer u.mu.RUnlock()
+
+	if loc == nil {
+		loc = time.Local
+	}
+	notes, err := u.listAllMetaNotesLocked()
+	if err != nil {
+		return nil, err
+	}
+
+	activeDates := make(map[string]bool)
+	uniqueTags := make(map[string]bool)
+	moodDist := make(map[string]int)
+	var hourCounts [24]int
+
+	totalWords := 0
+	remindersTotal := 0
+	remindersCompleted := 0
+	capsuleTotal := 0
+	capsuleLocked := 0
+	capsuleUnlocked := 0
+
+	for _, n := range notes {
+		content := strings.TrimSpace(n.PolishedContent)
+		if content == "" {
+			content = strings.TrimSpace(n.RawContent)
+		}
+		for _, r := range content {
+			if !unicode.IsSpace(r) {
+				totalWords++
+			}
+		}
+
+		if t, err := time.Parse(time.RFC3339, n.CreatedAt); err == nil {
+			lt := t.In(loc)
+			activeDates[lt.Format("2006-01-02")] = true
+			hourCounts[lt.Hour()]++
+		}
+
+		for _, tag := range n.Tags {
+			if trimmed := strings.TrimSpace(tag); trimmed != "" {
+				uniqueTags[trimmed] = true
+			}
+		}
+
+		if m := strings.TrimSpace(n.Mood); m != "" {
+			moodDist[m]++
+		}
+
+		if strings.TrimSpace(n.UnlockAt) != "" {
+			capsuleTotal++
+			if IsNoteUnlocked(n, now, loc) {
+				capsuleUnlocked++
+			} else {
+				capsuleLocked++
+			}
+		}
+
+		for _, r := range n.Reminders {
+			remindersTotal++
+			if r.Status == "completed" {
+				remindersCompleted++
+			}
+		}
+	}
+
+	currentStreak, longestStreak := computeStreaks(activeDates, now.In(loc))
+
+	completionRate := 0.0
+	if remindersTotal > 0 {
+		completionRate = math.Round(float64(remindersCompleted)*1000/float64(remindersTotal)) / 10
+	}
+
+	peakHour := -1
+	if len(notes) > 0 {
+		maxCount := -1
+		for h := 0; h < 24; h++ {
+			if hourCounts[h] > maxCount {
+				maxCount = hourCounts[h]
+				peakHour = h
+			}
+		}
+	}
+
+	persona := resolvePersonaTitle(len(notes), totalWords, currentStreak, remindersCompleted, capsuleTotal, peakHour)
+
+	badges := []InsightBadge{
+		{
+			ID:          "first_note",
+			Name:        "初露锋芒",
+			Description: "记录第 1 条随手记",
+			Icon:        "sparkles",
+			Unlocked:    len(notes) >= 1,
+			Progress:    minInt(len(notes), 1),
+			Target:      1,
+		},
+		{
+			ID:          "streak_3",
+			Name:        "三日连击",
+			Description: "连续 3 天保持记录习惯",
+			Icon:        "flame",
+			Unlocked:    longestStreak >= 3,
+			Progress:    minInt(longestStreak, 3),
+			Target:      3,
+		},
+		{
+			ID:          "tag_master",
+			Name:        "标签大师",
+			Description: "累计使用至少 5 个不同标签",
+			Icon:        "tags",
+			Unlocked:    len(uniqueTags) >= 5,
+			Progress:    minInt(len(uniqueTags), 5),
+			Target:      5,
+		},
+		{
+			ID:          "todo_slayer",
+			Name:        "待办终结者",
+			Description: "累计完成至少 5 项待办提醒",
+			Icon:        "check-circle",
+			Unlocked:    remindersCompleted >= 5,
+			Progress:    minInt(remindersCompleted, 5),
+			Target:      5,
+		},
+		{
+			ID:          "time_traveler",
+			Name:        "时空旅人",
+			Description: "封存至少 1 枚时光胶囊",
+			Icon:        "hourglass",
+			Unlocked:    capsuleTotal >= 1,
+			Progress:    minInt(capsuleTotal, 1),
+			Target:      1,
+		},
+		{
+			ID:          "word_smith",
+			Name:        "妙笔生花",
+			Description: "累计记录至少 500 字",
+			Icon:        "pen-tool",
+			Unlocked:    totalWords >= 500,
+			Progress:    minInt(totalWords, 500),
+			Target:      500,
+		},
+	}
+
+	return &InsightsSummary{
+		TotalNotes:          len(notes),
+		TotalWords:          totalWords,
+		ActiveDays:          len(activeDates),
+		CurrentStreak:       currentStreak,
+		LongestStreak:       longestStreak,
+		RemindersTotal:      remindersTotal,
+		RemindersCompleted:  remindersCompleted,
+		CompletionRate:      completionRate,
+		TimeCapsuleTotal:    capsuleTotal,
+		TimeCapsuleLocked:   capsuleLocked,
+		TimeCapsuleUnlocked: capsuleUnlocked,
+		MoodDistribution:    moodDist,
+		PeakHour:            peakHour,
+		PersonaTitle:        persona,
+		Badges:              badges,
+	}, nil
+}
+
+func heatmapLevel(count int) int {
+	switch {
+	case count <= 0:
+		return 0
+	case count == 1:
+		return 1
+	case count == 2:
+		return 2
+	case count <= 4:
+		return 3
+	default:
+		return 4
+	}
+}
+
+func computeStreaks(activeDates map[string]bool, nowInLoc time.Time) (currentStreak, longestStreak int) {
+	if len(activeDates) == 0 {
+		return 0, 0
+	}
+
+	sortedDays := make([]time.Time, 0, len(activeDates))
+	for ds := range activeDates {
+		if d, err := time.Parse("2006-01-02", ds); err == nil {
+			sortedDays = append(sortedDays, d)
+		}
+	}
+	sort.Slice(sortedDays, func(i, j int) bool { return sortedDays[i].Before(sortedDays[j]) })
+
+	run := 0
+	for i, d := range sortedDays {
+		if i == 0 || sortedDays[i-1].AddDate(0, 0, 1).Equal(d) {
+			run++
+		} else {
+			run = 1
+		}
+		if run > longestStreak {
+			longestStreak = run
+		}
+	}
+
+	todayUTC := time.Date(nowInLoc.Year(), nowInLoc.Month(), nowInLoc.Day(), 0, 0, 0, 0, time.UTC)
+	cursor := todayUTC
+	if !activeDates[cursor.Format("2006-01-02")] {
+		yesterday := todayUTC.AddDate(0, 0, -1)
+		if !activeDates[yesterday.Format("2006-01-02")] {
+			return 0, longestStreak
+		}
+		cursor = yesterday
+	}
+	for activeDates[cursor.Format("2006-01-02")] {
+		currentStreak++
+		cursor = cursor.AddDate(0, 0, -1)
+	}
+	return currentStreak, longestStreak
+}
+
+func resolvePersonaTitle(totalNotes, totalWords, currentStreak, remindersCompleted, capsuleTotal, peakHour int) string {
+	switch {
+	case totalNotes == 0:
+		return "初来乍到的记录者"
+	case capsuleTotal >= 3:
+		return "时光信使"
+	case remindersCompleted >= 10:
+		return "自律行动派"
+	case peakHour >= 22 || (peakHour >= 0 && peakHour < 5):
+		return "深夜灵感捕手"
+	case peakHour >= 5 && peakHour < 9:
+		return "晨光思索者"
+	case currentStreak >= 7:
+		return "日更坚持家"
+	case totalWords >= 1000:
+		return "文字织梦师"
+	default:
+		return "光阴记录官"
+	}
+}
+
+func escapeLikeWith(s, esc string) string {
+	s = strings.ReplaceAll(s, esc, esc+esc)
+	s = strings.ReplaceAll(s, "%", esc+"%")
+	s = strings.ReplaceAll(s, "_", esc+"_")
+	return s
+}
+
+func minInt(a, b int) int {
+	if a < b {
+		return a
+	}
+	return b
 }

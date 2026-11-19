@@ -2,12 +2,16 @@ package api
 
 import (
 	"context"
+	"crypto/rand"
 	"errors"
+	"fmt"
 	"log"
+	"math/big"
 	"net/http"
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/gin-gonic/gin"
 
@@ -18,38 +22,78 @@ import (
 )
 
 type NotesHandler struct {
-	cfg       *config.Config
-	mdStore   *storage.MarkdownStore
-	indexMgr  *storage.IndexManager
-	llmClient llm.Client
-	promptMgr *prompt.PromptManager
+	cfg          *config.Config
+	mdStore      *storage.MarkdownStore
+	indexMgr     *storage.IndexManager
+	accountStore *storage.AccountStore
+	llmClient    llm.Client
+	promptMgr    *prompt.PromptManager
 }
 
 func NewNotesHandler(
 	cfg *config.Config,
 	mdStore *storage.MarkdownStore,
 	indexMgr *storage.IndexManager,
+	accountStore *storage.AccountStore,
 	llmClient llm.Client,
 	promptMgr *prompt.PromptManager,
 ) *NotesHandler {
 	return &NotesHandler{
-		cfg:       cfg,
-		mdStore:   mdStore,
-		indexMgr:  indexMgr,
-		llmClient: llmClient,
-		promptMgr: promptMgr,
+		cfg:          cfg,
+		mdStore:      mdStore,
+		indexMgr:     indexMgr,
+		accountStore: accountStore,
+		llmClient:    llmClient,
+		promptMgr:    promptMgr,
 	}
 }
 
 type CreateNoteRequest struct {
 	RawContent string `json:"raw_content" binding:"required"`
+	UnlockAt   string `json:"unlock_at,omitempty"`
+	Mood       string `json:"mood,omitempty"`
 }
 
 type UpdateNoteRequest struct {
 	PolishedContent *string             `json:"polished_content"`
 	Tags            *[]string           `json:"tags"`
 	Reminders       *[]storage.Reminder `json:"reminders"`
+	UnlockAt        *string             `json:"unlock_at"`
+	Mood            *string             `json:"mood"`
 	UpdatedAt       string              `json:"updated_at"` // 修订版本校验
+}
+
+func (h *NotesHandler) resolveUserLocation(email string) *time.Location {
+	fallback := h.cfg.Location
+	if fallback == nil {
+		fallback = time.Local
+	}
+	if h.accountStore == nil {
+		return fallback
+	}
+	return h.accountStore.LoadUserLocation(email, fallback)
+}
+
+func normalizeUnlockAt(raw string, loc *time.Location) (string, error) {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" {
+		return "", nil
+	}
+	if _, err := time.Parse(time.RFC3339Nano, trimmed); err == nil {
+		return trimmed, nil
+	}
+	if parsed, ok := storage.ParseTimestampFlexible(trimmed, loc); ok {
+		return parsed.In(loc).Format(time.RFC3339), nil
+	}
+	return "", errors.New("unlock_at 时间格式无效，请使用 RFC3339 或 YYYY-MM-DD 格式")
+}
+
+func normalizeMood(raw string) (string, error) {
+	trimmed := strings.TrimSpace(raw)
+	if utf8.RuneCountInString(trimmed) > 64 {
+		return "", errors.New("mood 长度不能超过 64 个字符")
+	}
+	return trimmed, nil
 }
 
 // CreateNote 创建随手记（毫秒级落盘原稿，保持原汁原味首尾空白不被丢弃）
@@ -67,8 +111,20 @@ func (h *NotesHandler) CreateNote(c *gin.Context) {
 		return
 	}
 
+	userLoc := h.resolveUserLocation(email)
+	unlockAt, err := normalizeUnlockAt(req.UnlockAt, userLoc)
+	if err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": gin.H{"code": "INVALID_PARAMS", "message": err.Error()}})
+		return
+	}
+	mood, err := normalizeMood(req.Mood)
+	if err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": gin.H{"code": "INVALID_PARAMS", "message": err.Error()}})
+		return
+	}
+
 	// 1. 毫秒级保存权威原稿至 Markdown 文件
-	note, err := h.mdStore.SaveNoteRaw(email, req.RawContent, h.cfg.Location)
+	note, err := h.mdStore.SaveNoteRawWithMeta(email, req.RawContent, unlockAt, mood, userLoc)
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": gin.H{"code": "STORAGE_ERROR", "message": "保存笔记原稿失败: " + err.Error()}})
 		return
@@ -76,7 +132,7 @@ func (h *NotesHandler) CreateNote(c *gin.Context) {
 
 	// 2. 同步写入 SQLite 检索元数据，确保创建后立即被查询到
 	if idx, err := h.indexMgr.GetUserIndex(email); err == nil {
-		if indexErr := idx.IndexNote(note, h.cfg.Location); indexErr != nil {
+		if indexErr := idx.IndexNote(note, userLoc); indexErr != nil {
 			log.Printf("[索引警告] 初始创建笔记索引写入失败: %v", indexErr)
 		}
 	}
@@ -104,6 +160,21 @@ func (h *NotesHandler) ProcessNoteAsync(email, noteID, taskID string) {
 		return
 	}
 
+	userLoc := h.resolveUserLocation(email)
+	if h.accountStore != nil {
+		todayStr := time.Now().In(userLoc).Format("2006-01-02")
+		allowed, _, _, quotaErr := h.accountStore.CheckAndConsumeAIQuota(email, todayStr)
+		if quotaErr != nil && !errors.Is(quotaErr, storage.ErrUserNotFound) {
+			log.Printf("[AI 流水线] 配额校验失败 %s: %v", noteID, quotaErr)
+			h.markNoteFailed(email, noteID, taskID, "AI 配额校验失败，原稿已安全保存，请稍后重试")
+			return
+		}
+		if quotaErr == nil && !allowed {
+			h.markNoteFailed(email, noteID, taskID, "今日 AI 润色配额已用完，原稿已安全保存，可明日重试或直接手动编辑")
+			return
+		}
+	}
+
 	initialRevision := note.Revision
 
 	// 提取用户现有常用标签以作为上下文 Few-Shot 参考
@@ -118,7 +189,9 @@ func (h *NotesHandler) ProcessNoteAsync(email, noteID, taskID string) {
 	// 锚定基准时间戳（使用笔记创建时的精准时间戳，防止相对时间漂移）
 	refTime, err := time.Parse(time.RFC3339, note.CreatedAt)
 	if err != nil {
-		refTime = time.Now().In(h.cfg.Location)
+		refTime = time.Now().In(userLoc)
+	} else {
+		refTime = refTime.In(userLoc)
 	}
 
 	payload, err := h.promptMgr.BuildPayload(note.RawContent, refTime, userTagNames)
@@ -161,7 +234,7 @@ func (h *NotesHandler) ProcessNoteAsync(email, noteID, taskID string) {
 			currentNote.Reminders = result.Reminders
 		}
 		return nil
-	}, h.cfg.Location)
+	}, userLoc)
 
 	if err != nil {
 		log.Printf("[AI 流水线] 原子写入笔记跳过/失败 %s: %v", noteID, err)
@@ -169,11 +242,12 @@ func (h *NotesHandler) ProcessNoteAsync(email, noteID, taskID string) {
 	}
 
 	if idx, err := h.indexMgr.GetUserIndex(email); err == nil {
-		_ = idx.IndexNote(updatedNote, h.cfg.Location)
+		_ = idx.IndexNote(updatedNote, userLoc)
 	}
 }
 
 func (h *NotesHandler) markNoteFailed(email, noteID, taskID, reason string) {
+	userLoc := h.resolveUserLocation(email)
 	updatedNote, err := h.mdStore.MutateNoteAtomic(email, noteID, func(currentNote *storage.Note) error {
 		if taskID != "" && currentNote.CurrentTaskID != taskID {
 			return errors.New("任务已被新任务替代")
@@ -181,11 +255,11 @@ func (h *NotesHandler) markNoteFailed(email, noteID, taskID, reason string) {
 		currentNote.ProcessingStatus = "failed"
 		currentNote.FailureReason = reason
 		return nil
-	}, h.cfg.Location)
+	}, userLoc)
 
 	if err == nil {
 		if idx, err := h.indexMgr.GetUserIndex(email); err == nil {
-			_ = idx.IndexNote(updatedNote, h.cfg.Location)
+			_ = idx.IndexNote(updatedNote, userLoc)
 		}
 	}
 }
@@ -262,6 +336,26 @@ func (h *NotesHandler) UpdateNote(c *gin.Context) {
 		return
 	}
 
+	var nextUnlockAt *string
+	if req.UnlockAt != nil {
+		normalized, err := normalizeUnlockAt(*req.UnlockAt, h.resolveUserLocation(email))
+		if err != nil {
+			c.JSON(http.StatusBadRequest, gin.H{"error": gin.H{"code": "INVALID_PARAMS", "message": err.Error()}})
+			return
+		}
+		nextUnlockAt = &normalized
+	}
+	var nextMood *string
+	if req.Mood != nil {
+		normalized, err := normalizeMood(*req.Mood)
+		if err != nil {
+			c.JSON(http.StatusBadRequest, gin.H{"error": gin.H{"code": "INVALID_PARAMS", "message": err.Error()}})
+			return
+		}
+		nextMood = &normalized
+	}
+
+	userLoc := h.resolveUserLocation(email)
 	updatedNote, err := h.mdStore.MutateNoteAtomic(email, noteID, func(note *storage.Note) error {
 		// 版本冲突检查（在同个互斥锁保护下执行）
 		if req.UpdatedAt != "" && note.UpdatedAt != req.UpdatedAt {
@@ -278,8 +372,14 @@ func (h *NotesHandler) UpdateNote(c *gin.Context) {
 		if req.Reminders != nil {
 			note.Reminders = *req.Reminders
 		}
+		if nextUnlockAt != nil {
+			note.UnlockAt = *nextUnlockAt
+		}
+		if nextMood != nil {
+			note.Mood = *nextMood
+		}
 		return nil
-	}, h.cfg.Location)
+	}, userLoc)
 
 	if err != nil {
 		if errors.Is(err, storage.ErrRevisionConflict) {
@@ -295,7 +395,7 @@ func (h *NotesHandler) UpdateNote(c *gin.Context) {
 	}
 
 	if idx, err := h.indexMgr.GetUserIndex(email); err == nil {
-		_ = idx.IndexNote(updatedNote, h.cfg.Location)
+		_ = idx.IndexNote(updatedNote, userLoc)
 	}
 
 	c.JSON(http.StatusOK, updatedNote)
@@ -337,6 +437,7 @@ func (h *NotesHandler) RetryNoteAI(c *gin.Context) {
 		return
 	}
 
+	userLoc := h.resolveUserLocation(email)
 	newTaskID := storage.GenerateTaskID()
 	updatedNote, err := h.mdStore.MutateNoteAtomic(email, noteID, func(note *storage.Note) error {
 		if note.ProcessingStatus == "processing" {
@@ -346,7 +447,7 @@ func (h *NotesHandler) RetryNoteAI(c *gin.Context) {
 		note.FailureReason = ""
 		note.CurrentTaskID = newTaskID
 		return nil
-	}, h.cfg.Location)
+	}, userLoc)
 
 	if err != nil {
 		if err.Error() == "任务已在处理中" {
@@ -358,7 +459,7 @@ func (h *NotesHandler) RetryNoteAI(c *gin.Context) {
 	}
 
 	if idx, err := h.indexMgr.GetUserIndex(email); err == nil {
-		_ = idx.IndexNote(updatedNote, h.cfg.Location)
+		_ = idx.IndexNote(updatedNote, userLoc)
 	}
 
 	go h.ProcessNoteAsync(email, noteID, newTaskID)
@@ -380,6 +481,7 @@ func (h *NotesHandler) CompleteReminder(c *gin.Context) {
 		return
 	}
 
+	userLoc := h.resolveUserLocation(email)
 	var updatedReminders []storage.Reminder
 	updatedNote, err := h.mdStore.MutateNoteAtomic(email, noteID, func(note *storage.Note) error {
 		found := false
@@ -396,7 +498,7 @@ func (h *NotesHandler) CompleteReminder(c *gin.Context) {
 		updatedReminders = note.Reminders
 		note.UserEdited = true
 		return nil
-	}, h.cfg.Location)
+	}, userLoc)
 
 	if err != nil {
 		if err.Error() == "REMINDER_NOT_FOUND" {
@@ -408,7 +510,7 @@ func (h *NotesHandler) CompleteReminder(c *gin.Context) {
 	}
 
 	if idx, err := h.indexMgr.GetUserIndex(email); err == nil {
-		_ = idx.IndexNote(updatedNote, h.cfg.Location)
+		_ = idx.IndexNote(updatedNote, userLoc)
 	}
 
 	c.JSON(http.StatusOK, gin.H{
@@ -431,6 +533,7 @@ func (h *NotesHandler) CancelReminder(c *gin.Context) {
 		return
 	}
 
+	userLoc := h.resolveUserLocation(email)
 	var updatedReminders []storage.Reminder
 	updatedNote, err := h.mdStore.MutateNoteAtomic(email, noteID, func(note *storage.Note) error {
 		found := false
@@ -447,7 +550,7 @@ func (h *NotesHandler) CancelReminder(c *gin.Context) {
 		updatedReminders = note.Reminders
 		note.UserEdited = true
 		return nil
-	}, h.cfg.Location)
+	}, userLoc)
 
 	if err != nil {
 		if err.Error() == "REMINDER_NOT_FOUND" {
@@ -459,7 +562,7 @@ func (h *NotesHandler) CancelReminder(c *gin.Context) {
 	}
 
 	if idx, err := h.indexMgr.GetUserIndex(email); err == nil {
-		_ = idx.IndexNote(updatedNote, h.cfg.Location)
+		_ = idx.IndexNote(updatedNote, userLoc)
 	}
 
 	c.JSON(http.StatusOK, gin.H{
@@ -482,7 +585,8 @@ func (h *NotesHandler) ReopenReminder(c *gin.Context) {
 		return
 	}
 
-	now := time.Now().In(h.cfg.Location)
+	userLoc := h.resolveUserLocation(email)
+	now := time.Now().In(userLoc)
 	var updatedReminders []storage.Reminder
 	updatedNote, err := h.mdStore.MutateNoteAtomic(email, noteID, func(note *storage.Note) error {
 		found := false
@@ -506,7 +610,7 @@ func (h *NotesHandler) ReopenReminder(c *gin.Context) {
 		updatedReminders = note.Reminders
 		note.UserEdited = true
 		return nil
-	}, h.cfg.Location)
+	}, userLoc)
 
 	if err != nil {
 		if err.Error() == "REMINDER_NOT_FOUND" {
@@ -518,7 +622,7 @@ func (h *NotesHandler) ReopenReminder(c *gin.Context) {
 	}
 
 	if idx, err := h.indexMgr.GetUserIndex(email); err == nil {
-		_ = idx.IndexNote(updatedNote, h.cfg.Location)
+		_ = idx.IndexNote(updatedNote, userLoc)
 	}
 
 	c.JSON(http.StatusOK, gin.H{
@@ -528,4 +632,83 @@ func (h *NotesHandler) ReopenReminder(c *gin.Context) {
 		"updated_at": updatedNote.UpdatedAt,
 		"reminders":  updatedReminders,
 	})
+}
+
+// GetSerendipity 随机抽取一条当前用户已解锁的历史笔记并附带回顾引导语
+func (h *NotesHandler) GetSerendipity(c *gin.Context) {
+	email := c.GetString("user_email")
+	idx, err := h.indexMgr.GetUserIndex(email)
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": gin.H{"code": "INDEX_ERROR", "message": err.Error()}})
+		return
+	}
+
+	allNotes, err := idx.ListAllMetaNotes()
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": gin.H{"code": "QUERY_ERROR", "message": err.Error()}})
+		return
+	}
+
+	userLoc := h.resolveUserLocation(email)
+	now := time.Now().In(userLoc)
+
+	unlocked := make([]*storage.Note, 0, len(allNotes))
+	for _, n := range allNotes {
+		if storage.IsNoteUnlocked(n, now, userLoc) {
+			unlocked = append(unlocked, n)
+		}
+	}
+
+	if len(unlocked) == 0 {
+		c.JSON(http.StatusOK, gin.H{
+			"note":        nil,
+			"days_ago":    0,
+			"prompt_hint": "",
+		})
+		return
+	}
+
+	pickedIdx := 0
+	if len(unlocked) > 1 {
+		if nRand, randErr := rand.Int(rand.Reader, big.NewInt(int64(len(unlocked)))); randErr == nil {
+			pickedIdx = int(nRand.Int64())
+		}
+	}
+	chosen := unlocked[pickedIdx]
+
+	daysAgo := 0
+	if createdAt, err := time.Parse(time.RFC3339, chosen.CreatedAt); err == nil {
+		cLoc := createdAt.In(userLoc)
+		nowDay := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, time.UTC)
+		createdDay := time.Date(cLoc.Year(), cLoc.Month(), cLoc.Day(), 0, 0, 0, 0, time.UTC)
+		diff := int(nowDay.Sub(createdDay).Hours() / 24)
+		if diff > 0 {
+			daysAgo = diff
+		}
+	}
+
+	hint := buildSerendipityHint(chosen, daysAgo)
+	c.JSON(http.StatusOK, gin.H{
+		"note":        chosen,
+		"days_ago":    daysAgo,
+		"prompt_hint": hint,
+	})
+}
+
+func buildSerendipityHint(note *storage.Note, daysAgo int) string {
+	if note != nil && strings.TrimSpace(note.UnlockAt) != "" {
+		return fmt.Sprintf("这是一枚已开启的时光胶囊，封存于 %d 天前，看看当时的自己留下了什么", daysAgo)
+	}
+	switch {
+	case daysAgo == 0:
+		return "今天刚刚记下的灵感，趁热打铁再回味一下？"
+	case daysAgo == 1:
+		return "昨天留下的思考片段，今天看有新的进展吗？"
+	case daysAgo < 7:
+		return fmt.Sprintf("%d 天前的随手记，还记得当时的心境吗？", daysAgo)
+	case daysAgo < 30:
+		return fmt.Sprintf("%d 天前的记忆回响，那件事现在推进得怎么样了？", daysAgo)
+	default:
+		return fmt.Sprintf("穿越 %d 天的旧日来信，重温那天的记录吧", daysAgo)
+	}
 }

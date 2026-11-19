@@ -47,6 +47,8 @@ type NoteFrontMatter struct {
 	FailureReason    string     `yaml:"failure_reason,omitempty" json:"failure_reason,omitempty"`
 	Tags             []string   `yaml:"tags" json:"tags"`
 	Reminders        []Reminder `yaml:"reminders" json:"reminders"`
+	UnlockAt         string     `yaml:"unlock_at,omitempty" json:"unlock_at,omitempty"`
+	Mood             string     `yaml:"mood,omitempty" json:"mood,omitempty"`
 }
 
 type Note struct {
@@ -143,7 +145,15 @@ func GenerateReminderID() string {
 
 // SaveNoteRaw 创建并原子落盘初始随手记（保存权威原稿，保留全部空白字符）
 func (s *MarkdownStore) SaveNoteRaw(email, rawContent string, loc *time.Location) (*Note, error) {
-	now := time.Now().In(loc)
+	return s.SaveNoteRawWithMeta(email, rawContent, "", "", loc)
+}
+
+// SaveNoteRawWithMeta 创建并原子落盘初始随手记（支持附带时光胶囊解锁时间与情绪气象）
+func (s *MarkdownStore) SaveNoteRawWithMeta(email, rawContent, unlockAt, mood string, loc *time.Location) (*Note, error) {
+	now := time.Now()
+	if loc != nil {
+		now = now.In(loc)
+	}
 	id := GenerateNoteID(now)
 	taskID := GenerateTaskID()
 	timeStr := now.Format(time.RFC3339Nano)
@@ -160,6 +170,8 @@ func (s *MarkdownStore) SaveNoteRaw(email, rawContent string, loc *time.Location
 			ProcessingStatus: "processing",
 			Tags:             []string{},
 			Reminders:        []Reminder{},
+			UnlockAt:         strings.TrimSpace(unlockAt),
+			Mood:             strings.TrimSpace(mood),
 		},
 		PolishedContent: "",
 	}
@@ -342,9 +354,45 @@ func (s *MarkdownStore) UpdateNoteWithRevision(email string, note *Note, expecte
 		existing.Reminders = note.Reminders
 		existing.ProcessingStatus = note.ProcessingStatus
 		existing.FailureReason = note.FailureReason
+		existing.UnlockAt = note.UnlockAt
+		existing.Mood = note.Mood
 		return nil
 	}, loc)
 	return err
+}
+
+// ParseTimestampFlexible 解析 RFC3339 或常见日期时间字符串
+func ParseTimestampFlexible(raw string, loc *time.Location) (time.Time, bool) {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" {
+		return time.Time{}, false
+	}
+	if loc == nil {
+		loc = time.Local
+	}
+	for _, layout := range []string{time.RFC3339Nano, time.RFC3339} {
+		if t, err := time.Parse(layout, trimmed); err == nil {
+			return t, true
+		}
+	}
+	for _, layout := range []string{"2006-01-02T15:04:05", "2006-01-02 15:04:05", "2006-01-02T15:04", "2006-01-02"} {
+		if t, err := time.ParseInLocation(layout, trimmed, loc); err == nil {
+			return t, true
+		}
+	}
+	return time.Time{}, false
+}
+
+// IsNoteUnlocked 判断笔记（含时光胶囊）在指定时刻是否已解锁
+func IsNoteUnlocked(note *Note, now time.Time, loc *time.Location) bool {
+	if note == nil || strings.TrimSpace(note.UnlockAt) == "" {
+		return true
+	}
+	unlockTime, ok := ParseTimestampFlexible(note.UnlockAt, loc)
+	if !ok {
+		return true
+	}
+	return !unlockTime.After(now)
 }
 
 // DeleteNote 删除笔记

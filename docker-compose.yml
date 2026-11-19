@@ -11,15 +11,32 @@ services:
       TZ: Asia/Shanghai
       APP_TIMEZONE: Asia/Shanghai
       HTTP_ADDR: 0.0.0.0:8080
+      ALLOWED_ORIGINS: ${ALLOWED_ORIGINS:-}
       CHRONOLOG_CONFIG: /app/config/config.local.yaml
       PROMPTS_FILE: /app/config/prompts.local.yaml
       DATA_DIR: /app/data
       AI_MODE: ${AI_MODE:-mock}
-      NOTIFICATION_MODE: ${NOTIFICATION_MODE:-mock}
       AI_API_BASE: ${AI_API_BASE:-http://host.docker.internal:3000/v1}
       AI_API_KEY: ${AI_API_KEY:-}
       AI_MODEL: ${AI_MODEL:-}
+      NOTIFICATION_MODE: ${NOTIFICATION_MODE:-mock}
+      NOTIFICATION_CHANNEL: ${NOTIFICATION_CHANNEL:-bark}
+      BARK_SERVER: ${BARK_SERVER:-https://api.day.app}
+      NTFY_SERVER: ${NTFY_SERVER:-https://ntfy.sh}
+      APP_BASE_URL: ${APP_BASE_URL:-https://chronolog.uufang.space}
+      SMTP_HOST: ${SMTP_HOST:-}
+      SMTP_PORT: ${SMTP_PORT:-587}
+      SMTP_USER: ${SMTP_USER:-}
+      SMTP_PASS: ${SMTP_PASS:-}
+      SMTP_FROM: ${SMTP_FROM:-}
       ADMIN_EMAILS: ${ADMIN_EMAILS:-434322037@qq.com}
+      ADMIN_SETUP_KEY: ${ADMIN_SETUP_KEY:-}
       JWT_SECRET: ${JWT_SECRET:?set a private secret}
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8080/api/v1/health"]
+      interval: 30s
+      timeout: 5s
+      start_period: 15s
+      retries: 3
     extra_hosts:
       - "host.docker.internal:host-gateway" # 保证容器能够访问宿主机已有运行服务 (如 AIClient2API)

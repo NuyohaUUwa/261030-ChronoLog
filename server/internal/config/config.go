@@ -5,6 +5,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"time"
 
@@ -56,9 +57,14 @@ type AIConfig struct {
 
 type NotificationsConfig struct {
 	Mode                 string `yaml:"mode"`    // mock | remote
-	Channel              string `yaml:"channel"` // bark | ntfy
+	Channel              string `yaml:"channel"` // bark | ntfy | webhook | email
 	NtfyServer           string `yaml:"ntfy_server"`
 	BarkServer           string `yaml:"bark_server"`
+	SMTPHost             string `yaml:"smtp_host"`
+	SMTPPort             int    `yaml:"smtp_port"`
+	SMTPUser             string `yaml:"smtp_user"`
+	SMTPPass             string `yaml:"smtp_pass"`
+	SMTPFrom             string `yaml:"smtp_from"`
 	CheckIntervalSeconds int    `yaml:"check_interval_seconds"`
 	AppBaseURL           string `yaml:"app_base_url"`
 }
@@ -103,6 +109,7 @@ func LoadConfig() (*Config, error) {
 			Channel:              "bark",
 			NtfyServer:           "https://ntfy.sh",
 			BarkServer:           "https://api.day.app",
+			SMTPPort:             587,
 			CheckIntervalSeconds: 60,
 			AppBaseURL:           "https://chronolog.uufang.space",
 		},
@@ -187,6 +194,25 @@ func LoadConfig() (*Config, error) {
 	if val := os.Getenv("NTFY_SERVER"); val != "" {
 		cfg.Notifications.NtfyServer = val
 	}
+	if val := os.Getenv("SMTP_HOST"); val != "" {
+		cfg.Notifications.SMTPHost = strings.TrimSpace(val)
+	}
+	if val := os.Getenv("SMTP_PORT"); val != "" {
+		port, convErr := strconv.Atoi(strings.TrimSpace(val))
+		if convErr != nil || port <= 0 || port > 65535 {
+			return nil, fmt.Errorf("无效的 SMTP_PORT 配置: %q", val)
+		}
+		cfg.Notifications.SMTPPort = port
+	}
+	if val := os.Getenv("SMTP_USER"); val != "" {
+		cfg.Notifications.SMTPUser = strings.TrimSpace(val)
+	}
+	if val := os.Getenv("SMTP_PASS"); val != "" {
+		cfg.Notifications.SMTPPass = val
+	}
+	if val := os.Getenv("SMTP_FROM"); val != "" {
+		cfg.Notifications.SMTPFrom = strings.TrimSpace(val)
+	}
 	if val := os.Getenv("APP_BASE_URL"); val != "" {
 		cfg.Notifications.AppBaseURL = val
 	}
@@ -215,8 +241,11 @@ func LoadConfig() (*Config, error) {
 	if cfg.Notifications.Mode != "mock" && cfg.Notifications.Mode != "remote" {
 		return nil, fmt.Errorf("NOTIFICATION_MODE 必须是 mock 或 remote")
 	}
-	if cfg.Notifications.Channel != "bark" && cfg.Notifications.Channel != "ntfy" {
-		return nil, fmt.Errorf("NOTIFICATION_CHANNEL 必须是 bark 或 ntfy")
+	if cfg.Notifications.Channel != "bark" && cfg.Notifications.Channel != "ntfy" && cfg.Notifications.Channel != "webhook" && cfg.Notifications.Channel != "email" {
+		return nil, fmt.Errorf("NOTIFICATION_CHANNEL 必须是 bark、ntfy、webhook 或 email")
+	}
+	if cfg.Notifications.SMTPPort <= 0 {
+		cfg.Notifications.SMTPPort = 587
 	}
 	if cfg.AI.TimeoutSeconds <= 0 {
 		return nil, fmt.Errorf("AI 超时必须大于零")
