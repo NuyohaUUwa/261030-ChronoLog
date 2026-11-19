@@ -103,6 +103,7 @@
 
         <!-- 一键复制 Markdown 正文 -->
         <button
+          v-if="!isLocked"
           @click.stop="copyMarkdown"
           :title="copied ? '已复制到剪贴板' : '复制 Markdown 正文'"
           class="px-2 py-1 rounded-lg text-xs cl-text-muted hover:cl-accent-text hover:bg-slate-200/50 dark:hover:bg-slate-700/50 transition-colors flex items-center space-x-1"
@@ -204,9 +205,11 @@
 
     <!-- 卡片主体：🔒 琥珀封印卡（未到解锁时间的时光胶囊） -->
     <div v-else-if="isLocked" class="relative p-6 overflow-hidden">
-      <!-- 模糊预览底纹 -->
-      <div class="select-none pointer-events-none blur-md opacity-30 text-sm cl-text-muted leading-relaxed line-clamp-3">
-        {{ note.polished_content || note.raw_content }}
+      <!-- 磨砂封印背景纹理（不暴露未解锁正文） -->
+      <div class="select-none pointer-events-none blur-sm opacity-35 space-y-2.5 py-2" aria-hidden="true">
+        <div class="h-3 rounded-full bg-amber-500/30 w-4/5"></div>
+        <div class="h-3 rounded-full bg-amber-500/20 w-full"></div>
+        <div class="h-3 rounded-full bg-amber-500/25 w-2/3"></div>
       </div>
 
       <!-- 琥珀磨砂封印层 -->
@@ -223,13 +226,29 @@
           </p>
         </div>
 
+        <div
+          v-if="note.processing_status === 'processing'"
+          class="inline-flex items-center space-x-1.5 px-3 py-1 rounded-full text-[11px] bg-amber-500/15 text-amber-800 dark:text-amber-200 border border-amber-500/30"
+        >
+          <Sparkles class="w-3 h-3 animate-spin" />
+          <span>胶囊正在同步云端版本与润色，请稍候...</span>
+        </div>
+
+        <div
+          v-if="unsealError"
+          class="px-3 py-1.5 rounded-xl bg-red-500/10 border border-red-500/30 text-xs text-red-600 dark:text-red-300"
+        >
+          {{ unsealError }}
+        </div>
+
         <div v-if="!confirmUnseal" class="pt-1">
           <button
             type="button"
-            @click="confirmUnseal = true"
-            class="px-3.5 py-1.5 rounded-xl text-xs font-medium bg-amber-500/20 hover:bg-amber-500/30 text-amber-800 dark:text-amber-200 border border-amber-500/40 transition-all"
+            @click="startUnsealConfirm"
+            :disabled="note.processing_status === 'processing'"
+            class="px-3.5 py-1.5 rounded-xl text-xs font-medium bg-amber-500/20 hover:bg-amber-500/30 disabled:opacity-50 disabled:cursor-not-allowed text-amber-800 dark:text-amber-200 border border-amber-500/40 transition-all"
           >
-            提前拆封胶囊
+            {{ note.processing_status === 'processing' ? '初始化同步中...' : '提前拆封胶囊' }}
           </button>
         </div>
 
@@ -241,14 +260,14 @@
           <button
             type="button"
             @click="handleUnsealNow"
-            :disabled="unsealing"
+            :disabled="unsealing || note.processing_status === 'processing'"
             class="px-3 py-1 rounded-lg bg-amber-600 hover:bg-amber-700 text-white font-medium disabled:opacity-50 transition-colors"
           >
             {{ unsealing ? '拆封中...' : '确认拆封' }}
           </button>
           <button
             type="button"
-            @click="confirmUnseal = false"
+            @click="cancelUnsealConfirm"
             :disabled="unsealing"
             class="px-3 py-1 rounded-lg cl-card-solid cl-text-secondary border cl-border hover:opacity-85 transition-opacity"
           >
@@ -414,10 +433,27 @@ const unlockCountdownText = computed(() => {
 
 const confirmUnseal = ref(false);
 const unsealing = ref(false);
+const unsealError = ref('');
+
+function startUnsealConfirm() {
+  if (props.note.processing_status === 'processing') return;
+  unsealError.value = '';
+  confirmUnseal.value = true;
+}
+
+function cancelUnsealConfirm() {
+  unsealError.value = '';
+  confirmUnseal.value = false;
+}
 
 async function handleUnsealNow() {
   if (unsealing.value) return;
+  if (props.note.processing_status === 'processing') {
+    unsealError.value = '胶囊正在同步云端初始化，请稍候片刻再拆封';
+    return;
+  }
   unsealing.value = true;
+  unsealError.value = '';
   try {
     await notesStore.updateNote(props.note.id, {
       unlock_at: new Date().toISOString(),
@@ -425,8 +461,18 @@ async function handleUnsealNow() {
     });
     confirmUnseal.value = false;
     nowMs.value = Date.now();
-  } catch (err) {
-    alert(getApiErrorMessage(err, '提前拆封失败，请稍后重试'));
+  } catch (err: unknown) {
+    const status = (err as { response?: { status?: number } })?.response?.status;
+    if (status === 409) {
+      try {
+        await notesStore.refreshNote(props.note.id);
+      } catch {
+        // ignore refresh error
+      }
+      unsealError.value = '胶囊状态刚刚由后台更新，已为您刷新最新版本，请再次确认拆封';
+    } else {
+      unsealError.value = getApiErrorMessage(err, '提前拆封失败，请稍后重试');
+    }
   } finally {
     unsealing.value = false;
   }

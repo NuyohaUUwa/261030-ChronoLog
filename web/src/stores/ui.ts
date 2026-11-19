@@ -54,5 +54,15 @@ export const useUiStore = defineStore('ui', {
     clearHighlightNote() {
       this.highlightNoteId = '';
     },
+    resetState() {
+      this.showSerendipity = false;
+      this.showInsights = false;
+      this.showFocusPod = false;
+      this.focusTarget = null;
+      this.shareCardNote = null;
+      this.captureDraft = '';
+      this.captureDraftNonce = 0;
+      this.highlightNoteId = '';
+    },
   },
 });

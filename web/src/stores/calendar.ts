@@ -74,5 +74,19 @@ export const useCalendarStore = defineStore('calendar', {
       this.fetchHeatmap();
       this.fetchInsights();
     },
+    resetState() {
+      const now = new Date();
+      this.year = now.getFullYear();
+      this.month = now.getMonth() + 1;
+      this.heatmapYear = now.getFullYear();
+      this.activeDates = [];
+      this.reminderDates = [];
+      this.tags = [];
+      this.heatmap = null;
+      this.insights = null;
+      this.loading = false;
+      this.heatmapLoading = false;
+      this.insightsLoading = false;
+    },
   },
 });

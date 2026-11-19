@@ -157,7 +157,7 @@ import { useAuthStore } from '../stores/auth';
 
 const authStore = useAuthStore();
 const users = ref<SystemUserSummary[]>([]);
-const quotaDrafts = reactive<Record<string, number>>({});
+const quotaDrafts = reactive<Record<string, number | string>>({});
 const loading = ref(false);
 const savingEmail = ref('');
 const feedback = ref<{ type: 'ok' | 'err'; text: string } | null>(null);
@@ -193,8 +193,13 @@ async function loadUsers() {
 }
 
 async function saveQuota(u: SystemUserSummary) {
-  const nextQuota = Number(quotaDrafts[u.email]);
-  if (!Number.isInteger(nextQuota) || nextQuota < -1) {
+  const raw = quotaDrafts[u.email];
+  if (raw === '' || raw === null || raw === undefined || (typeof raw === 'string' && raw.trim() === '')) {
+    feedback.value = { type: 'err', text: '请输入有效的每日 AI 配额整数（-1 不限，0 禁用，>0 每日上限）' };
+    return;
+  }
+  const nextQuota = Number(raw);
+  if (!Number.isFinite(nextQuota) || !Number.isInteger(nextQuota) || nextQuota < -1) {
     feedback.value = { type: 'err', text: '配额必须为大于等于 -1 的整数（-1 不限，0 禁用，>0 每日上限）' };
     return;
   }

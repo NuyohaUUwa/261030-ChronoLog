@@ -1,6 +1,9 @@
 import { defineStore } from 'pinia';
 import api, { AuthUserPayload } from '../api/client';
 import router from '../router';
+import { useNotesStore } from './notes';
+import { useCalendarStore } from './calendar';
+import { useUiStore } from './ui';
 
 function parseStoredInt(key: string, fallback: number): number {
   const raw = localStorage.getItem(key);
@@ -93,6 +96,11 @@ export const useAuthStore = defineStore('auth', {
       }
     },
     setAuthData(data: AuthUserPayload & { token: string }) {
+      if (this.email && this.email.toLowerCase() !== data.email.toLowerCase()) {
+        useNotesStore().resetState();
+        useCalendarStore().resetState();
+        useUiStore().resetState();
+      }
       this.token = data.token;
       localStorage.setItem('token', data.token);
       this.syncUserFields(data);
@@ -149,6 +157,9 @@ export const useAuthStore = defineStore('auth', {
       localStorage.removeItem('timezone');
       localStorage.removeItem('daily_ai_quota');
       localStorage.removeItem('ai_calls_today');
+      useNotesStore().resetState();
+      useCalendarStore().resetState();
+      useUiStore().resetState();
     },
     logout() {
       this.clearLocalAuth();

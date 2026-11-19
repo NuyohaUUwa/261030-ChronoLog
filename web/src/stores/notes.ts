@@ -133,10 +133,16 @@ export const useNotesStore = defineStore('notes', {
 
       let count = 0;
       const maxCount = 20;
-      const timer = window.setInterval(async () => {
+      let inFlight = false;
+      let timer = 0;
+
+      const pollOnce = async () => {
+        if (inFlight || this.pollingMap[noteId] !== timer) return;
+        inFlight = true;
         count++;
         try {
           const res = await api.getNote(noteId);
+          if (this.pollingMap[noteId] !== timer) return;
           const updated = res.data;
           const idx = this.notes.findIndex((n) => n.id === noteId);
           if (idx !== -1) {
@@ -153,11 +159,33 @@ export const useNotesStore = defineStore('notes', {
             useAuthStore().fetchMe();
           }
         } catch {
-          this.stopPollingNote(noteId);
+          if (this.pollingMap[noteId] === timer) {
+            this.stopPollingNote(noteId);
+          }
+        } finally {
+          inFlight = false;
         }
+      };
+
+      timer = window.setInterval(() => {
+        void pollOnce();
       }, 1500);
 
       this.pollingMap[noteId] = timer;
+      void pollOnce();
+    },
+
+    async refreshNote(noteId: string) {
+      const res = await api.getNote(noteId);
+      const latest = res.data;
+      const idx = this.notes.findIndex((n) => n.id === noteId);
+      if (idx !== -1) {
+        this.notes[idx] = latest;
+      }
+      if (this.selectedNote?.id === noteId) {
+        this.selectedNote = latest;
+      }
+      return latest;
     },
 
     stopPollingNote(noteId: string) {
@@ -165,6 +193,24 @@ export const useNotesStore = defineStore('notes', {
         clearInterval(this.pollingMap[noteId]);
         delete this.pollingMap[noteId];
       }
+    },
+
+    resetState() {
+      for (const noteId of Object.keys(this.pollingMap)) {
+        clearInterval(this.pollingMap[noteId]);
+        delete this.pollingMap[noteId];
+      }
+      this.requestId++;
+      this.notes = [];
+      this.total = 0;
+      this.page = 1;
+      this.selectedDate = '';
+      this.selectedTag = '';
+      this.searchKeyword = '';
+      this.loading = false;
+      this.errorMessage = '';
+      this.lastFailedMore = false;
+      this.selectedNote = null;
     },
 
     async deleteNote(id: string) {
