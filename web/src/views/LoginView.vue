@@ -87,6 +87,46 @@
         </button>
       </form>
 
+      <!-- 移动端服务端地址配置（仅原生环境可见） -->
+      <div v-if="nativeApp" class="pt-2 border-t border-slate-100 space-y-2">
+        <div class="flex items-center justify-between text-[11px] text-slate-500">
+          <span class="truncate pr-2">服务端：{{ currentServerUrl || '未配置' }}</span>
+          <button
+            type="button"
+            @click="toggleServerEditor"
+            class="shrink-0 text-brand-600 hover:text-brand-700 font-medium"
+          >
+            {{ showServerEditor ? '收起' : '修改地址' }}
+          </button>
+        </div>
+
+        <div v-if="showServerEditor" class="space-y-2 p-3 rounded-xl bg-slate-50 border border-slate-200/80">
+          <input
+            v-model="serverUrlInput"
+            type="url"
+            placeholder="例如 https://chronolog.uufang.space"
+            class="w-full px-3 py-2 bg-white border border-slate-200 rounded-lg text-xs focus:border-brand-500 focus:ring-2 focus:ring-brand-500/20 outline-none"
+          />
+          <div class="flex items-center space-x-2">
+            <button
+              type="button"
+              @click="saveServerUrl"
+              class="flex-1 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-900 text-white text-xs font-medium transition-colors"
+            >
+              保存地址
+            </button>
+            <button
+              type="button"
+              @click="resetServerUrl"
+              class="px-3 py-1.5 rounded-lg bg-white border border-slate-200 text-slate-600 hover:text-slate-800 text-xs transition-colors"
+            >
+              恢复默认
+            </button>
+          </div>
+          <p v-if="serverNotice" class="text-[11px] text-emerald-600">{{ serverNotice }}</p>
+        </div>
+      </div>
+
       <div class="text-center text-[11px] text-slate-400">
         所有笔记均平铺存储为纯文本 Markdown，数据 100% 归个人所有
       </div>
@@ -99,6 +139,12 @@ import { ref } from 'vue';
 import { useRouter, useRoute } from 'vue-router';
 import { Clock, Mail, Lock, AlertCircle, ArrowRight, ShieldCheck } from 'lucide-vue-next';
 import { useAuthStore } from '../stores/auth';
+import {
+  getApiErrorMessage,
+  isNativePlatform,
+  resolveApiBaseUrl,
+  setNativeApiBaseUrl,
+} from '../api/client';
 
 const router = useRouter();
 const route = useRoute();
@@ -109,6 +155,37 @@ const email = ref('');
 const password = ref('');
 const adminKey = ref('');
 const errorMsg = ref('');
+
+const nativeApp = isNativePlatform();
+const currentServerUrl = ref(resolveApiBaseUrl());
+const showServerEditor = ref(false);
+const serverUrlInput = ref(currentServerUrl.value);
+const serverNotice = ref('');
+
+function toggleServerEditor() {
+  showServerEditor.value = !showServerEditor.value;
+  serverUrlInput.value = currentServerUrl.value;
+  serverNotice.value = '';
+}
+
+function saveServerUrl() {
+  errorMsg.value = '';
+  serverNotice.value = '';
+  try {
+    currentServerUrl.value = setNativeApiBaseUrl(serverUrlInput.value);
+    serverUrlInput.value = currentServerUrl.value;
+    serverNotice.value = '已更新服务端地址';
+  } catch (err: unknown) {
+    errorMsg.value = err instanceof Error ? err.message : '服务端地址格式无效';
+  }
+}
+
+function resetServerUrl() {
+  errorMsg.value = '';
+  currentServerUrl.value = setNativeApiBaseUrl('');
+  serverUrlInput.value = currentServerUrl.value;
+  serverNotice.value = '已恢复默认地址';
+}
 
 async function handleSubmit() {
   errorMsg.value = '';
@@ -126,8 +203,7 @@ async function handleSubmit() {
       router.push('/');
     }
   } catch (err: unknown) {
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    errorMsg.value = (err as any)?.response?.data?.error?.message || '请求失败，请稍后重试';
+    errorMsg.value = getApiErrorMessage(err, '请求失败，请稍后重试');
   }
 }
 </script>

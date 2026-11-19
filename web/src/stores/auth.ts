@@ -1,5 +1,6 @@
 import { defineStore } from 'pinia';
 import api from '../api/client';
+import router from '../router';
 
 export const useAuthStore = defineStore('auth', {
   state: () => ({
@@ -72,7 +73,7 @@ export const useAuthStore = defineStore('auth', {
         console.error('获取个人信息失败', e);
       }
     },
-    logout() {
+    clearLocalAuth() {
       this.token = '';
       this.email = '';
       this.isAdmin = false;
@@ -84,7 +85,12 @@ export const useAuthStore = defineStore('auth', {
       localStorage.removeItem('is_admin');
       localStorage.removeItem('ai_mode');
       localStorage.removeItem('notifications_mode');
-      window.location.href = '/login';
+    },
+    logout() {
+      this.clearLocalAuth();
+      if (router.currentRoute.value.path !== '/login') {
+        router.replace('/login');
+      }
     },
   },
 });

@@ -73,7 +73,7 @@
 import { ref, onMounted } from 'vue';
 import { User, Bell } from 'lucide-vue-next';
 import { useAuthStore } from '../stores/auth';
-import api from '../api/client';
+import api, { getApiErrorMessage } from '../api/client';
 import PromptTester from '../components/PromptTester.vue';
 
 const authStore = useAuthStore();
@@ -96,7 +96,7 @@ async function saveTopic() {
     alert('通知设置更新成功！');
   } catch (err) {
     console.error(err);
-    alert('更新通知设置失败');
+    alert(getApiErrorMessage(err, '更新通知设置失败'));
   } finally {
     savingTopic.value = false;
   }

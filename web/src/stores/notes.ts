@@ -1,5 +1,5 @@
 import { defineStore } from 'pinia';
-import api, { Note } from '../api/client';
+import api, { getApiErrorMessage, Note } from '../api/client';
 import { useCalendarStore } from './calendar';
 
 export const useNotesStore = defineStore('notes', {
@@ -48,7 +48,7 @@ export const useNotesStore = defineStore('notes', {
       } catch (err: any) {
     if (requestId !== this.requestId) return;
         console.error('获取笔记列表失败:', err);
-        this.errorMessage = err.response?.data?.error?.message || err.message || '加载笔记列表失败，请检查网络或后端服务';
+        this.errorMessage = getApiErrorMessage(err, '加载笔记列表失败，请检查网络或后端服务');
       } finally {
         if (requestId === this.requestId) this.loading = false;
       }
@@ -80,7 +80,7 @@ export const useNotesStore = defineStore('notes', {
     if (requestId !== this.requestId) return;
     this.lastFailedMore = true;
         console.error('加载更多失败:', err);
-        this.errorMessage = err.response?.data?.error?.message || err.message || '加载更多笔记失败';
+        this.errorMessage = getApiErrorMessage(err, '加载更多笔记失败');
       } finally {
         if (requestId === this.requestId) this.loading = false;
       }

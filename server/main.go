@@ -103,38 +103,7 @@ func main() {
 	r.Use(func(c *gin.Context) { c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, 1<<20); c.Next() })
 
 	// CORS 中间件（受控白名单，杜绝任意 Origin 无条件回显）
-	allowedOrigins := cfg.Server.AllowedOrigins
-	allowedOriginMap := make(map[string]bool)
-	allowAll := false
-	for _, o := range allowedOrigins {
-		o = strings.TrimSpace(o)
-		if o == "*" {
-			allowAll = true
-		} else if o != "" {
-			allowedOriginMap[strings.ToLower(o)] = true
-		}
-	}
-
-	r.Use(func(c *gin.Context) {
-		origin := c.Request.Header.Get("Origin")
-		if origin != "" {
-			isAllowed := allowAll || allowedOriginMap[strings.ToLower(origin)]
-			if isAllowed {
-				c.Writer.Header().Set("Access-Control-Allow-Origin", origin)
-				c.Writer.Header().Set("Access-Control-Allow-Credentials", "true")
-				c.Writer.Header().Set("Access-Control-Allow-Headers", "Content-Type, Content-Length, Accept-Encoding, X-CSRF-Token, Authorization, accept, origin, Cache-Control, X-Requested-With")
-				c.Writer.Header().Set("Access-Control-Allow-Methods", "POST, OPTIONS, GET, PUT, DELETE")
-			} else if c.Request.Method == "OPTIONS" {
-				c.AbortWithStatus(http.StatusForbidden)
-				return
-			}
-		}
-		if c.Request.Method == "OPTIONS" {
-			c.AbortWithStatus(204)
-			return
-		}
-		c.Next()
-	})
+	r.Use(newCORSMiddleware(cfg.Server.AllowedOrigins))
 
 	// 初始化 API 处理器
 	authHandler := api.NewAuthHandler(cfg, accountStore)
@@ -264,6 +233,42 @@ func main() {
 	}
 
 	log.Println("ChronoLog 服务已安全退出")
+}
+
+// newCORSMiddleware 构造受控白名单 CORS 中间件，杜绝任意 Origin 无条件回显
+func newCORSMiddleware(allowedOrigins []string) gin.HandlerFunc {
+	allowedOriginMap := make(map[string]bool)
+	allowAll := false
+	for _, o := range allowedOrigins {
+		o = strings.TrimSpace(o)
+		if o == "*" {
+			allowAll = true
+		} else if o != "" {
+			allowedOriginMap[strings.ToLower(o)] = true
+		}
+	}
+
+	return func(c *gin.Context) {
+		origin := strings.TrimSpace(c.Request.Header.Get("Origin"))
+		if origin != "" {
+			isAllowed := allowAll || allowedOriginMap[strings.ToLower(origin)]
+			if isAllowed {
+				c.Writer.Header().Set("Access-Control-Allow-Origin", origin)
+				c.Writer.Header().Add("Vary", "Origin")
+				c.Writer.Header().Set("Access-Control-Allow-Credentials", "true")
+				c.Writer.Header().Set("Access-Control-Allow-Headers", "Content-Type, Content-Length, Accept-Encoding, X-CSRF-Token, Authorization, accept, origin, Cache-Control, X-Requested-With")
+				c.Writer.Header().Set("Access-Control-Allow-Methods", "POST, OPTIONS, GET, PUT, DELETE")
+			} else if c.Request.Method == http.MethodOptions {
+				c.AbortWithStatus(http.StatusForbidden)
+				return
+			}
+		}
+		if c.Request.Method == http.MethodOptions {
+			c.AbortWithStatus(http.StatusNoContent)
+			return
+		}
+		c.Next()
+	}
 }
 
 // runStartupRecovery 启动时检查各用户索引完整性并恢复中断的 AI 任务

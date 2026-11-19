@@ -1,6 +1,6 @@
 # Android 本机开发计划
 
-更新：2026-11-07。按照最新规划，Android 移动端开发处于 **阶段三（在服务端接口闭环与 Web 全量体验优化完成后启动）**；本文维护移动端原生深度适配范围与操作步骤；状态统一在 [进度表 A01–A04](开发实施状态.md)。Vue 和 Go 已有基础流程，尚无 Capacitor 配置、Android 工程或已交付 APK，不重复初始化 Vue 或重写基础后端。
+更新：2026-11-18。按照最新规划，Android 移动端开发处于 **阶段三（在服务端接口闭环与 Web 全量体验优化完成后启动）**；本文维护移动端原生适配范围与实际操作步骤；状态统一在 [进度表 A01–A03](开发实施状态.md)。核心闭环（A01–A03）已完成，已建立 Capacitor Android 工程并完成首包 Debug APK 构建与真机闭环实测。
 
 ## 首包与后续边界
 
@@ -8,44 +8,53 @@
 
 Release 签名、多机型、长时间稳定性、后台通知、深链、离线缓存和完整升级验证不阻塞首包。收到反馈后再安排，不能因文档列有完整目标而扩大首包验收。
 
-## 环境准备（A01）
+## 环境准备（A01·已全部就绪）
 
-此前 2026-11-06 本机检查：Node.js／npm、VS Code、Go、Git 可用；默认 JDK 11；Gradle 8.14.3 缓存可运行；手机助手 ADB 可执行，但不能据此认为 SDK 或真机已就绪。完整 Android 工具链未发现。本次未重新核验或安装工具。
+2026-11-13 本机实测检查结果（A01 准出完成）：
+- **Android Studio**：已安装，路径 `D:\Applications\Android Studio`（版本 2026.2.2，Build AI-262.10968.63.2622.16730706，代号 Rabbit 2）。
+- **Java 运行环境**：复用 Android Studio 内置 JBR（`D:\Applications\Android Studio\jbr`），实测为 OpenJDK 25.0.4 64-Bit；用户级环境变量 `JAVA_HOME` 已正确指向该目录（注意 `PATH` 中可能优先存在旧 JDK 11，Gradle 会按 `JAVA_HOME` 使用 JBR 25）。
+- **Android SDK 根目录**：位于 `D:\Applications\Android\Sdk`；用户级环境变量 `ANDROID_HOME` 已正确配置。
+- **SDK 平台（Platforms）**：已就绪 `platforms/android-34`、`platforms/android-35`、`platforms/android-36`（Gradle 首次构建按已接受协议自动补齐）及 `platforms/android-37.0`。
+- **构建工具（Build-Tools）**：已下载就绪 `build-tools/36.0.0` 及 `37.0.0`。
+- **命令行工具（Cmdline-Tools）**：已安装 `cmdline-tools/latest`（包含 sdkmanager 1.1.16919734 及 avdmanager 等）。
+- **ADB 与 Platform-Tools**：`platform-tools` 已就绪（版本 37.0.1，ADB 1.0.41），`adb.exe` 已在用户 PATH 中直接可用。
+- **官方协议（Licenses）**：已包含 `licenses/android-sdk-license`，构建协议授权已就绪。
+- **真机连接状态**：实测检测到一台已授权 USB 设备 `10AFA40H2B002QN`（型号 Vivo V2509A / PD2509），真机环境已就绪。
 
-安装任务开始时复核现状，采用独立 JDK 21、官方 SDK 管理工具、平台包和 Platform Tools，Android Studio 可选，不要求模拟器、NDK、CMake 或全局 Gradle。早期参考组合为 Capacitor 8、AGP 8.13、Gradle 8.14.3、SDK 36、minSdk 24；这些只是候选，初始化时按选定版本官方要求确认并锁定，不能为复用缓存强行降级。
-
-保留默认 Java，项目专用 PowerShell 终端配置（项目根目录，安装并核实实际路径后）：
+项目终端环境变量核验命令（日常直接可用）：
 
 ```powershell
-$env:JAVA_HOME = 'D:\DevTools\Java\jdk-21'
-$env:ANDROID_HOME = 'D:\DevTools\Android\Sdk'
-$env:Path = "$env:JAVA_HOME\bin;$env:ANDROID_HOME\platform-tools;$env:Path"
+# 验证 Java (JBR 25)
 java -version
-javac -version
-& "$env:ANDROID_HOME\platform-tools\adb.exe" version
+# 验证 ADB 与真机识别
+adb version
+adb devices -l
+# 验证 Android CLI
+& "$env:ANDROID_HOME\cmdline-tools\latest\bin\sdkmanager.bat" --version
 ```
 
-计划目录不代表已经安装。保留默认 GRADLE_USER_HOME；缓存按 Wrapper 版本和分发 URL 匹配，bin／all 不互换。提交 Wrapper 和锁文件，local.properties、SDK 绝对路径、签名与产物不提交。
+工具链与环境底座已 100% 具备，即刻推进 **A02：Capacitor 与 Android 工程建立**。保留默认 GRADLE_USER_HOME 以复用本地 Gradle 缓存。在后续初始化 Android 工程后，`local.properties` 写入 `sdk.dir=D:/Applications/Android/Sdk`（该文件已在 .gitignore 中，不提交 Git）。
 
-## 工程接入（A02）
+## 工程接入（A02·已完成）
 
-在现有 web 中增加并锁定 Capacitor 依赖，初始化配置并只执行一次 cap add android。候选 appId 为 space.uufang.chronolog，webDir 为 dist，最终初始化时确认。
+2026-11-18 已完成工程接入并锁定依赖：
+- **Capacitor 锁定版本**：`@capacitor/core@8.6.2`、`@capacitor/android@8.6.2`、`@capacitor/cli@8.6.2`（`--save-exact` 锁定）。
+- **配置与工程**：`web/capacitor.config.ts` 配置 `appId: 'space.uufang.chronolog'`、`appName: 'ChronoLog'`、`webDir: 'dist'`、`server.androidScheme: 'https'`，未配置 `server.url`（页面完全由 APK 内嵌 `dist` 资源提供）。`web/android/local.properties` 指向 `D:/Applications/Android/Sdk`（不提交 Git）。
+- **Gradle 与 SDK 适配**：升级 Wrapper 至 `gradle-9.1.0-bin.zip` 并配合 `com.android.tools.build:gradle:9.0.1`（兼容 JBR 25，`compileSdk=36` / `targetSdk=36` / `minSdk=24`，`gradle.properties` 设置 `android.newDsl=false` 兼容 Capacitor 8 子模块）。
+- **API、网络安全与 CORS**：Web 运行时默认保持 `/api/v1`；Android 原生（`Capacitor.isNativePlatform()`）优先读取 `VITE_API_BASE_URL`，Debug 未配置时默认 `http://127.0.0.1:18080/api/v1`（经 `adb reverse` 映射至 Windows 8080），Release 模式未配置则拒绝回退（绝不回退 N100/正式域名）。`web/android/app/src/debug/` 配置专属 `network_security_config.xml` 仅放行 `127.0.0.1`/`localhost` 明文，Release 默认全 HTTPS。服务端 `allowed_origins` 与 `config/config.example.yaml` 已对齐放行 `https://localhost`、`http://localhost`、`capacitor://localhost` 并拒绝白名单外 Origin。
+- **断连明确提示（PT-03）**：`web/src/api/client.ts` 统一识别无响应/断网/超时错误并提示“无法连接到服务端，请检查本机服务与 USB 端口映射或网络连接”，覆盖登录页、笔记流、快录提交与编辑场景；401 失效跳转改用 Vue Router `router.replace('/login')`。
 
-当前 API 客户端使用固定 /api/v1，需要实现 Debug／Release 地址配置。Debug 使用 http://127.0.0.1:18080/api/v1，经 USB reverse 到 Windows 8080；该地址是业务 API，不能填作替代页面来源的 server.url。页面由 APK 内嵌资源提供。Debug 仅放行所需 HTTP，Release 使用 HTTPS；服务端实现明确的 WebView origin 白名单，当前回显 Origin 不能当作已完成白名单。
+## 构建和最少检查（A03·已完成）
 
-Go 按 [Windows 指南](Windows本机开发指南.md) 启动，使用 mock、隔离数据和本机 8080。USB 失效应提示无法连接，不回退 N100／正式域名。安装环境和正式连接均为独立任务，更新本文不构成授权。
-
-## 构建和最少检查（A03）
-
-以下仅在工程及工具齐备后执行，PowerShell 从项目根目录开始：
+以下为 2026-11-18 实测通过的构建与真机联调命令（PowerShell 从项目根目录开始，先按 [Windows 指南](Windows本机开发指南.md) 启动本机 8080 mock Go 服务）：
 
 ```powershell
 Set-Location web
 npm ci
 npm run build
-npx cap sync android
+npm run android:sync:debug
 Set-Location android
-.\gradlew.bat assembleDebug
+.\gradlew.bat assembleDebug --no-daemon
 $adb = Join-Path $env:ANDROID_HOME 'platform-tools/adb.exe'
 & $adb devices -l
 # 仅有一台已授权设备时执行；多设备必须增加 -s 指定设备
@@ -55,8 +64,6 @@ $adb = Join-Path $env:ANDROID_HOME 'platform-tools/adb.exe'
 & $adb reverse --remove tcp:18080
 ```
 
-安装后、移除映射前，手动启动一次并完成登录、保存、重新查看；发现阻塞再针对性修复。手机不重复整套服务端验证。没有设备时停在构建交付，不将后续步骤写成通过。
-
-交付内容：APK、源码／版本标识、本机 Go 启动与 USB 使用说明、mock 模式、设备检查结果及未测范围。随后收集用户反馈，转为 A04 的具体任务。Release 另行安排稳定签名及备份，切换签名前说明升级兼容性。
+2026-11-18 真机实测（`10AFA40H2B002QN` / Vivo V2509A / Android 16）：已验证冷启动、注册/登录、快录保存、刷新查看、401 跳转及断开 `adb reverse` 后三处明确断连提示，随后已清理端口映射与临时服务。未测范围（离线缓存、原生状态栏、原生推送、Release 签名及多机型）归入待指示候选增强，待用户反馈后再行安排。
 
 环境变化时更新实际版本和路径；工程建立后将规划命令核实为真实命令；交付时同步进度表与验证记录。不要再维护第二份勾选进度清单。

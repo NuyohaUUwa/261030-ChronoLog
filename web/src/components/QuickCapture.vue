@@ -11,6 +11,14 @@
       ></textarea>
     </div>
 
+    <div
+      v-if="submitError"
+      class="mt-3 px-3 py-2 rounded-xl bg-red-50 border border-red-200/70 text-xs text-red-600 flex items-center space-x-2"
+    >
+      <AlertCircle class="w-4 h-4 shrink-0" />
+      <span>{{ submitError }}</span>
+    </div>
+
     <div class="mt-3 flex items-center justify-between gap-3">
       <span class="text-[11px] text-slate-400">
         💡 提交后毫秒级落盘原稿，AI 异步抽取结构化标签与待办
@@ -30,11 +38,13 @@
 
 <script setup lang="ts">
 import { ref } from 'vue';
-import { Send } from 'lucide-vue-next';
+import { Send, AlertCircle } from 'lucide-vue-next';
+import { getApiErrorMessage } from '../api/client';
 import { useNotesStore } from '../stores/notes';
 
 const content = ref('');
 const submitting = ref(false);
+const submitError = ref('');
 const notesStore = useNotesStore();
 
 async function handleSubmit() {
@@ -42,11 +52,12 @@ async function handleSubmit() {
 
   const textToSave = content.value;
   submitting.value = true;
+  submitError.value = '';
   try {
     await notesStore.createNote(textToSave);
     content.value = '';
   } catch (err) {
-    alert('保存笔记失败，请检查网络或后端服务');
+    submitError.value = getApiErrorMessage(err, '保存笔记失败，请检查网络或后端服务');
     console.error(err);
   } finally {
     submitting.value = false;

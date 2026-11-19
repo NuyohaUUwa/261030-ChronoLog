@@ -40,6 +40,19 @@
           <TagFilterBar />
         </div>
 
+        <!-- 列表标题与手动刷新入口 -->
+        <div class="flex items-center justify-between px-1 text-xs text-slate-500">
+          <span>足迹列表（共 {{ notesStore.total }} 条）</span>
+          <button
+            @click="notesStore.fetchNotes()"
+            :disabled="notesStore.loading"
+            class="inline-flex items-center space-x-1 px-2.5 py-1 rounded-lg bg-white border border-slate-200 text-slate-600 hover:text-brand-600 hover:border-brand-300 disabled:opacity-50 transition-colors"
+          >
+            <RotateCcw class="w-3 h-3" :class="{ 'animate-spin': notesStore.loading }" />
+            <span>{{ notesStore.loading ? '刷新中...' : '刷新' }}</span>
+          </button>
+        </div>
+
         <!-- 当前活动过滤器横幅 -->
         <div
           v-if="notesStore.selectedDate || notesStore.selectedTag || notesStore.searchKeyword"

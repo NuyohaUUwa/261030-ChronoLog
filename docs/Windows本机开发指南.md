@@ -1,6 +1,6 @@
 # ChronoLog Windows 本机开发指南
 
-更新：2026-11-07。已有 server、web、配置加载器及应用测试。PowerShell 在项目根目录执行以下命令；不连接 N100。
+更新：2026-11-18。已有 server、web、Android（Capacitor）工程、配置加载器及应用测试。PowerShell 在项目根目录执行以下命令；不连接 N100。
 
 ## 首次配置
 
@@ -38,6 +38,25 @@ npm run dev
 ## 验证与恢复
 
 server 目录运行 go test -count=1 -p 1 -tags dev ./...；web 目录运行 npm run build（包含类型检查）。登录、保存、刷新查看、跨账号隔离、AI 失败保留原稿是核心检查。数据恢复实证运行 powershell -ExecutionPolicy Bypass -File scripts/verify-backup-restore.ps1。手机端不重复整套后端验证。
+
+## Android Debug 构建与 USB 联调
+
+工程已接入 Capacitor 8.6.2 + Gradle 9.1.0 + AGP 9.0.1（`compileSdk/targetSdk=36`，兼容 `JAVA_HOME` 指向的 JBR OpenJDK 25.0.4）。WebView Origin 为 `https://localhost`（已与服务端 `allowed_origins` 默认白名单对齐），原生 Debug 默认请求 `http://127.0.0.1:18080/api/v1`（可通过 `VITE_API_BASE_URL` 覆盖，不回退 N100）。
+
+先按上方“本机运行”启动本机 8080 mock Go 服务，再在项目根目录执行：
+
+```powershell
+Set-Location web
+npm run android:sync:debug
+Set-Location android
+.\gradlew.bat assembleDebug --no-daemon
+# 产物：web/android/app/build/outputs/apk/debug/app-debug.apk
+adb devices -l
+adb reverse tcp:18080 tcp:8080
+adb install -r app/build/outputs/apk/debug/app-debug.apk
+# 联调结束后移除端口映射
+adb reverse --remove tcp:18080
+```
 
 启动时在接受请求前从 Markdown 重建所有账号索引，包括非空索引的外部修改和删除，再恢复 processing 任务。运行期间外部编辑不会实时监听；管理员可在停止业务写入后调用 POST /api/v1/system/rebuild-index 或重启服务同步。损坏的笔记不会被静默忽略后重建为空。
 

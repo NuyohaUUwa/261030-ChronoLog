@@ -220,7 +220,7 @@ import {
   Pencil,
   XCircle,
 } from 'lucide-vue-next';
-import { Note } from '../api/client';
+import { getApiErrorMessage, Note } from '../api/client';
 import { useNotesStore } from '../stores/notes';
 
 const props = defineProps<{
@@ -271,7 +271,7 @@ async function saveEdit() {
     if (err.response?.status === 409) {
       editError.value = '笔记已被后台或其他修改，草稿已妥善留存，请确认后重试';
     } else {
-      editError.value = err.response?.data?.error?.message || '保存修改失败，请重试';
+      editError.value = getApiErrorMessage(err, '保存修改失败，请重试');
     }
   } finally {
     saving.value = false;
