@@ -1,6 +1,6 @@
 # Android 本机开发计划
 
-更新：2026-11-18。按照最新规划，Android 移动端开发处于 **阶段三（在服务端接口闭环与 Web 全量体验优化完成后启动）**；本文维护移动端原生适配范围与实际操作步骤；状态统一在 [进度表 A01–A03](开发实施状态.md)。核心闭环（A01–A03）已完成，已建立 Capacitor Android 工程并完成首包 Debug APK 构建与真机闭环实测。
+更新：2026-11-20。按照最新规划，Android 移动端开发处于 **阶段三**；本文维护移动端原生适配范围与实际操作步骤；状态统一在 [进度表](开发实施状态.md)。核心闭环（A01–A03）及候选增强（A-E01–A-E04，提交 `59fe61f` / 修复 `8818401`）均已完成编码、本机构建签名校验及离线/深链模拟实测；当前电脑未连接手机，真机安装与原生通知栏点按联调待连接手机后补验。
 
 ## 首包与后续边界
 
@@ -64,6 +64,24 @@ $adb = Join-Path $env:ANDROID_HOME 'platform-tools/adb.exe'
 & $adb reverse --remove tcp:18080
 ```
 
-2026-11-18 真机实测（`10AFA40H2B002QN` / Vivo V2509A / Android 16）：已验证冷启动、注册/登录、快录保存、刷新查看、401 跳转及断开 `adb reverse` 后三处明确断连提示，随后已清理端口映射与临时服务。未测范围（离线缓存、原生状态栏、原生推送、Release 签名及多机型）归入待指示候选增强，待用户反馈后再行安排。
+2026-11-18 真机实测（`10AFA40H2B002QN` / Vivo V2509A / Android 16）：已验证冷启动、注册/登录、快录保存、刷新查看、401 跳转及断开 `adb reverse` 后三处明确断连提示，随后已清理端口映射与临时服务。
+
+## 候选增强（A-E01 ~ A-E04·已完成编码、双包构建签名与离线模拟核验）
+
+2026-11-20 已落地 A-E01 ~ A-E04（提交 `59fe61f` / 复审修复 `8818401`），版本升级至 `versionCode=2`、`versionName="1.1.0"`：
+- **A-E01（离线缓存与安全草稿箱）**：`web/src/utils/offlineCache.ts` 按账号邮箱隔离缓存与离线草稿队列；登出保留本地未发草稿并在同账号重登恢复；断网无筛选首页保留 PT-03 提示并加载只读缓存；快录防丢暂存与一键同步上云（完整保留 `mood` / `unlock_at`）。
+- **A-E02（原生状态栏与悬浮 FAB）**：`MainActivity.ChronoLogNativeBridge.setStatusBarTheme` 与 `theme.ts` 联动切换三套主题状态栏/导航栏底色及亮暗图标（兼容 API 24~36），配合 `env(safe-area-inset-*)` 与移动端右下角悬浮快录 FAB。
+- **A-E03（原生通知栏与深链直达）**：`AndroidManifest.xml` 声明 `POST_NOTIFICATIONS` 与 `chronolog://note` / `https://chronolog.uufang.space` 深链；`MainActivity.java` 创建 `chronolog_reminders` 渠道、安全转义 `evaluateJavascript` 派发 `chronolog:deeplink`（含冷启动缓存消费与 `onNewIntent` 热启动）、使用 `PendingIntent.FLAG_IMMUTABLE`。
+- **A-E04（Release 签名与环境隔离）**：`web/.env.android-release.example` 为模板，本机 `.env.android-release`、`keystore.properties`、`*.jks` 严格忽略不入库；`web/package.json` 提供独立分步构建命令，确保 Debug 与 Release 不混用同一 `assets/public`：
+
+```powershell
+# 在 web/ 目录执行环境隔离的 APK 独立构建（Windows 环境下使用 gradlew.bat）
+Set-Location web
+npm run android:apk:debug    # 内嵌 http://127.0.0.1:18080/api/v1 -> app-debug.apk
+npm run android:apk:release  # 内嵌 https://chronolog.uufang.space/api/v1 -> app-release.apk
+npm run build:android:apks   # 依次分步构建 Debug 与 Release 双包
+```
+
+2026-11-20 验证边界：已通过 `npm run build`、`.\gradlew.bat testDebugUnitTest --no-daemon`、`apksigner.bat` / `aapt2.exe` 签名与包体分离校验及隔离环境 Playwright 全链路模拟（详见 [增强功能评审与测试记录](增强功能评审与测试记录.md)）。**当前电脑未连接手机（`adb devices -l` 为空），真机安装、物理机通知栏点按深链及安全区实际视觉表现待连接手机后补验。**
 
 环境变化时更新实际版本和路径；工程建立后将规划命令核实为真实命令；交付时同步进度表与验证记录。不要再维护第二份勾选进度清单。
