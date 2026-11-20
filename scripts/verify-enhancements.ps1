@@ -1,4 +1,4 @@
-# ChronoLog Stage 1 Server Enhancements & Insights Verification Script
+﻿# ChronoLog Stage 1 Server Enhancements & Insights Verification Script
 # Covers: S-E01 (Multi-channel & Timezone), Time Capsule (unlock_at), Mood, Hierarchical Tags,
 #         S-E02 (AI Quota & Account Disable/Enable), S-E03 (FileWatcher), S-E04 (Docker Setup),
 #         Heatmap / Serendipity / Insights APIs.
@@ -199,6 +199,8 @@ try {
     Assert-True ($regUser.StatusCode -eq 200) "Register test-enhance failed: $($regUser.StatusCode) $($regUser.Raw)"
     Assert-True (-not $regUser.Data.is_admin) "test-enhance must not be admin"
     Assert-True ($regUser.Data.notify_channel -eq "bark") "default notify_channel expected bark"
+    Assert-True ($regUser.Data.notify_channel_mode -eq "inherit") "default notify_channel_mode expected inherit"
+    Assert-True ($regUser.Data.default_notify_channel -eq "bark") "default_notify_channel expected bark"
     Assert-True ($regUser.Data.timezone -eq "Asia/Shanghai") "default timezone expected Asia/Shanghai"
     Assert-True ($regUser.Data.daily_ai_quota -eq 50) "default daily_ai_quota expected 50"
     $userToken = $regUser.Data.token
@@ -269,7 +271,7 @@ try {
     Assert-True ((Invoke-Api -Method "DELETE" -Path "/notes/$($qNote2.id)" -Token $userToken).StatusCode -eq 200) "Delete quota note 2 failed"
     Record-Step "S-E02" "Verified /system/users, quota=1 enforcement + raw preservation, 403 ACCOUNT_DISABLED & restore"
 
-    # 3. S-E01: Multi-channel settings (webhook/email/bark/ntfy), timezone toggle, and test-notify
+    # 3. S-E01: Multi-channel settings (webhook/email/bark/ntfy), SSRF guard, notify_channel_mode, timezone toggle, and test-notify
     $badTz = Invoke-Api -Method "PUT" -Path "/auth/settings" -Token $userToken -Body @{ timezone = "Invalid/Timezone" }
     Assert-True ($badTz.StatusCode -eq 400) "Invalid timezone should return 400"
     $badHook = Invoke-Api -Method "PUT" -Path "/auth/settings" -Token $userToken -Body @{ webhook_url = "ftp://invalid.example/hook" }
@@ -281,13 +283,29 @@ try {
     $badCh = Invoke-Api -Method "PUT" -Path "/auth/settings" -Token $userToken -Body @{ notify_channel = "sms" }
     Assert-True ($badCh.StatusCode -eq 400) "Unsupported notify_channel should return 400"
 
+    # SSRF block checks on settings save and test-notify
+    $ssrfTargets = @(
+        "http://127.0.0.1:8080/hook",
+        "http://169.254.169.254/latest/meta-data/",
+        "http://10.0.0.1/hook",
+        "http://[::1]:8080/hook",
+        "http://localhost:8080/hook",
+        "https://hooks.verify.local/hook"
+    )
+    foreach ($ssrfUrl in $ssrfTargets) {
+        $ssrfSet = Invoke-Api -Method "PUT" -Path "/auth/settings" -Token $userToken -Body @{ webhook_url = $ssrfUrl }
+        Assert-True ($ssrfSet.StatusCode -eq 400) "SSRF target '$ssrfUrl' must be rejected (400) on PUT /auth/settings, got $($ssrfSet.StatusCode)"
+        $ssrfTest = Invoke-Api -Method "POST" -Path "/auth/settings/test-notify" -Token $userToken -Body @{ notify_channel = "webhook"; webhook_url = $ssrfUrl }
+        Assert-True ($ssrfTest.StatusCode -eq 400) "SSRF target '$ssrfUrl' must be rejected (400) on test-notify, got $($ssrfTest.StatusCode)"
+    }
+
     # Channel 1: webhook + timezone Asia/Tokyo
     $setWebhook = Invoke-Api -Method "PUT" -Path "/auth/settings" -Token $userToken -Body @{
         notify_channel = "webhook"
-        webhook_url    = "https://hooks.verify.local/endpoint?token=canary_webhook_secret_xyz"
+        webhook_url    = "https://hooks.example.com/endpoint?token=canary_webhook_secret_xyz"
         timezone       = "Asia/Tokyo"
     }
-    Assert-True ($setWebhook.StatusCode -eq 200 -and $setWebhook.Data.notify_channel -eq "webhook" -and $setWebhook.Data.timezone -eq "Asia/Tokyo") "Update webhook + Asia/Tokyo failed"
+    Assert-True ($setWebhook.StatusCode -eq 200 -and $setWebhook.Data.notify_channel -eq "webhook" -and $setWebhook.Data.notify_channel_mode -eq "custom" -and $setWebhook.Data.default_notify_channel -eq "bark" -and $setWebhook.Data.timezone -eq "Asia/Tokyo") "Update webhook + Asia/Tokyo failed: $($setWebhook.Raw)"
     $tnWebhook = Invoke-Api -Method "POST" -Path "/auth/settings/test-notify" -Token $userToken -Body @{}
     Assert-True ($tnWebhook.StatusCode -eq 200 -and $tnWebhook.Data.status -eq "ok" -and $tnWebhook.Data.channel -eq "webhook") "test-notify webhook failed"
 
@@ -296,7 +314,7 @@ try {
         notify_channel = "email"
         notify_email   = "canary-notify@chronolog.local"
     }
-    Assert-True ($setEmail.StatusCode -eq 200 -and $setEmail.Data.notify_channel -eq "email") "Update email channel failed"
+    Assert-True ($setEmail.StatusCode -eq 200 -and $setEmail.Data.notify_channel -eq "email" -and $setEmail.Data.notify_channel_mode -eq "custom") "Update email channel failed"
     $tnEmail = Invoke-Api -Method "POST" -Path "/auth/settings/test-notify" -Token $userToken -Body @{}
     Assert-True ($tnEmail.StatusCode -eq 200 -and $tnEmail.Data.status -eq "ok" -and $tnEmail.Data.channel -eq "email") "test-notify email failed"
 
@@ -305,9 +323,19 @@ try {
         notify_channel = "bark"
         ntfy_topic     = "canary_bark_device_key_123"
     }
-    Assert-True ($setBark.StatusCode -eq 200 -and $setBark.Data.notify_channel -eq "bark") "Update bark channel failed"
+    Assert-True ($setBark.StatusCode -eq 200 -and $setBark.Data.notify_channel -eq "bark" -and $setBark.Data.notify_channel_mode -eq "custom") "Update bark channel failed"
     $tnBark = Invoke-Api -Method "POST" -Path "/auth/settings/test-notify" -Token $userToken -Body @{}
     Assert-True ($tnBark.StatusCode -eq 200 -and $tnBark.Data.status -eq "ok" -and $tnBark.Data.channel -eq "bark") "test-notify bark failed"
+
+    # Revert to inherit ("inherit" & "") and verify admin summary + /auth/me mode
+    $setInherit = Invoke-Api -Method "PUT" -Path "/auth/settings" -Token $userToken -Body @{ notify_channel = "inherit" }
+    Assert-True ($setInherit.StatusCode -eq 200 -and $setInherit.Data.notify_channel -eq "bark" -and $setInherit.Data.notify_channel_mode -eq "inherit" -and $setInherit.Data.default_notify_channel -eq "bark") "Revert to inherit via 'inherit' failed: $($setInherit.Raw)"
+    $setEmptyRevert = Invoke-Api -Method "PUT" -Path "/auth/settings" -Token $userToken -Body @{ notify_channel = "" }
+    Assert-True ($setEmptyRevert.StatusCode -eq 200 -and $setEmptyRevert.Data.notify_channel -eq "bark" -and $setEmptyRevert.Data.notify_channel_mode -eq "inherit") "Revert to inherit via empty string failed"
+
+    $adminUsersCheck = Invoke-Api -Method "GET" -Path "/system/users" -Token $adminToken
+    $enhUserSummary = $adminUsersCheck.Data.users | Where-Object { $_.email -eq $userEmail } | Select-Object -First 1
+    Assert-True ($null -ne $enhUserSummary -and $enhUserSummary.notify_channel_mode -eq "inherit" -and $enhUserSummary.default_notify_channel -eq "bark") "Admin /system/users notify_channel_mode mismatch"
 
     # Channel 4: ntfy + reset timezone to Asia/Shanghai
     $setNtfy = Invoke-Api -Method "PUT" -Path "/auth/settings" -Token $userToken -Body @{
@@ -315,13 +343,13 @@ try {
         ntfy_topic     = "canary_ntfy_topic_456"
         timezone       = "Asia/Shanghai"
     }
-    Assert-True ($setNtfy.StatusCode -eq 200 -and $setNtfy.Data.notify_channel -eq "ntfy" -and $setNtfy.Data.timezone -eq "Asia/Shanghai") "Update ntfy + reset timezone failed"
+    Assert-True ($setNtfy.StatusCode -eq 200 -and $setNtfy.Data.notify_channel -eq "ntfy" -and $setNtfy.Data.notify_channel_mode -eq "custom" -and $setNtfy.Data.timezone -eq "Asia/Shanghai") "Update ntfy + reset timezone failed"
     $tnNtfy = Invoke-Api -Method "POST" -Path "/auth/settings/test-notify" -Token $userToken -Body @{}
     Assert-True ($tnNtfy.StatusCode -eq 200 -and $tnNtfy.Data.status -eq "ok" -and $tnNtfy.Data.channel -eq "ntfy") "test-notify ntfy failed"
 
     $meAfter = Invoke-Api -Method "GET" -Path "/auth/me" -Token $userToken
-    Assert-True ($meAfter.StatusCode -eq 200 -and $meAfter.Data.timezone -eq "Asia/Shanghai" -and $meAfter.Data.notify_channel -eq "ntfy") "GET /auth/me settings persistence check failed"
-    Record-Step "S-E01" "Verified webhook/email/bark/ntfy channels, Asia/Tokyo->Asia/Shanghai timezone & test-notify"
+    Assert-True ($meAfter.StatusCode -eq 200 -and $meAfter.Data.timezone -eq "Asia/Shanghai" -and $meAfter.Data.notify_channel -eq "ntfy" -and $meAfter.Data.notify_channel_mode -eq "custom" -and $meAfter.Data.default_notify_channel -eq "bark") "GET /auth/me settings persistence check failed"
+    Record-Step "S-E01" "Verified webhook(example.com)/email/bark/ntfy, SSRF block(127.0.0.1/169.254.169.254/10.0.0.1/[::1]/localhost/.local), inherit/custom mode & timezone"
 
     # 4. Time Capsule (unlock_at), Mood, Hierarchical Tags, and Fun APIs
     $capsuleCreate = Invoke-Api -Method "POST" -Path "/notes" -Token $userToken -Body @{
@@ -515,6 +543,106 @@ ExternalWatcherNoIdKeywordGamma
     }
     Assert-True $deletedNoId "FileWatcher left ghost index after deleting external .md without id field"
     Record-Step "S-E03" "Verified live FileWatcher create, modify, delete & no-id ghost-index guard without restart"
+
+    # 5.5 Review Fixes: client_request_id idempotency & timezone-change date index rebuild
+    $badClientId = Invoke-Api -Method "POST" -Path "/notes" -Token $userToken -Body @{
+        raw_content       = "Invalid client_request_id test"
+        client_request_id = "../bad id"
+    }
+    Assert-True ($badClientId.StatusCode -eq 400) "Invalid client_request_id expected 400, got $($badClientId.StatusCode)"
+
+    $sharedClientReqId = "verify_idem_req_001"
+    $meBeforeIdem = Invoke-Api -Method "GET" -Path "/auth/me" -Token $userToken
+    $callsBeforeIdem = [int]$meBeforeIdem.Data.ai_calls_today
+
+    $idemFirst = Invoke-Api -Method "POST" -Path "/notes" -Token $userToken -Body @{
+        raw_content       = "Idempotent verification note payload"
+        client_request_id = $sharedClientReqId
+    }
+    Assert-True ($idemFirst.StatusCode -eq 202 -and -not [string]::IsNullOrEmpty($idemFirst.Data.id)) "First client_request_id POST expected 202, got $($idemFirst.StatusCode) $($idemFirst.Raw)"
+    $idemNote = Wait-NoteSettled -Token $userToken -NoteId $idemFirst.Data.id
+
+    $idemDup = Invoke-Api -Method "POST" -Path "/notes" -Token $userToken -Body @{
+        raw_content       = "Idempotent verification note payload"
+        client_request_id = $sharedClientReqId
+    }
+    Assert-True ($idemDup.StatusCode -eq 200 -and $idemDup.Data.id -eq $idemNote.id -and $idemDup.Data.deduplicated -eq $true) "Duplicate client_request_id expected 200 with same id and deduplicated=true: $($idemDup.Raw)"
+
+    $meAfterIdem = Invoke-Api -Method "GET" -Path "/auth/me" -Token $userToken
+    Assert-True ([int]$meAfterIdem.Data.ai_calls_today -eq ($callsBeforeIdem + 1)) "Duplicate client_request_id must only consume AI quota once"
+
+    # Cross-account same client_request_id must remain isolated
+    $idemAdmin = Invoke-Api -Method "POST" -Path "/notes" -Token $adminToken -Body @{
+        raw_content       = "Admin independent note with same client_request_id"
+        client_request_id = $sharedClientReqId
+    }
+    Assert-True ($idemAdmin.StatusCode -eq 202 -and $idemAdmin.Data.id -ne $idemNote.id) "Cross-account same client_request_id must create independent note"
+    $null = Wait-NoteSettled -Token $adminToken -NoteId $idemAdmin.Data.id
+
+    Assert-True ((Invoke-Api -Method "DELETE" -Path "/notes/$($idemNote.id)" -Token $userToken).StatusCode -eq 200) "Cleanup idemNote failed"
+    Assert-True ((Invoke-Api -Method "DELETE" -Path "/notes/$($idemAdmin.Data.id)" -Token $adminToken).StatusCode -eq 200) "Cleanup idemAdmin note failed"
+    Record-Step "IDEMPOTENCY" "Verified POST /notes client_request_id (400 guard, 202->200 deduplicated, single AI quota, cross-user isolation)"
+
+    # Timezone change rebuilds date index & calendar/heatmap across UTC boundary
+    $tzProbeId = "20261119_183000_tzps"
+    $tzProbePath = Join-Path $TempDataDir "users\$userEmail\notes\$tzProbeId.md"
+    $tzProbeContent = @"
+---
+id: $tzProbeId
+created_at: 2026-11-19T18:30:00Z
+updated_at: 2026-11-19T18:30:00Z
+revision: 1
+raw_content: Cross-UTC timezone boundary note
+processing_status: ready
+tags: []
+reminders:
+  - id: rem_tz_ps_1
+    title: Cross-UTC reminder
+    remind_at: 2026-11-20T20:00:00Z
+    status: pending
+    notification_status: pending
+---
+
+Cross-UTC timezone boundary body
+"@
+    [System.IO.File]::WriteAllText($tzProbePath, ($tzProbeContent -replace "`r`n", "`n"), [System.Text.UTF8Encoding]::new($false))
+
+    $tzIndexed = $false
+    $tzDeadline = (Get-Date).AddSeconds(8)
+    while ((Get-Date) -lt $tzDeadline) {
+        Start-Sleep -Milliseconds 500
+        $qSh = Invoke-Api -Method "GET" -Path "/notes?date=2026-11-20" -Token $userToken
+        if ($qSh.StatusCode -eq 200 -and @($qSh.Data.items | Where-Object { $_.id -eq $tzProbeId }).Count -eq 1) {
+            $tzIndexed = $true
+            break
+        }
+    }
+    Assert-True $tzIndexed "Cross-UTC note was not indexed under Asia/Shanghai date 2026-11-20"
+
+    $switchNy = Invoke-Api -Method "PUT" -Path "/auth/settings" -Token $userToken -Body @{ timezone = "America/New_York" }
+    Assert-True ($switchNy.StatusCode -eq 200 -and $switchNy.Data.timezone -eq "America/New_York") "Switch timezone to America/New_York failed"
+
+    $nyDay19 = Invoke-Api -Method "GET" -Path "/notes?date=2026-11-19" -Token $userToken
+    $nyDay20 = Invoke-Api -Method "GET" -Path "/notes?date=2026-11-20" -Token $userToken
+    $nyDay21 = Invoke-Api -Method "GET" -Path "/notes?date=2026-11-21" -Token $userToken
+    Assert-True (@($nyDay19.Data.items | Where-Object { $_.id -eq $tzProbeId }).Count -eq 1) "After America/New_York switch, note should appear on 2026-11-19"
+    Assert-True (@($nyDay20.Data.items | Where-Object { $_.id -eq $tzProbeId }).Count -eq 1) "After America/New_York switch, reminder should match 2026-11-20"
+    Assert-True (@($nyDay21.Data.items | Where-Object { $_.id -eq $tzProbeId }).Count -eq 0) "After America/New_York switch, old Shanghai reminder date 2026-11-21 must not match"
+
+    $calNy = Invoke-Api -Method "GET" -Path "/calendar/summary?year=2026&month=11" -Token $userToken
+    Assert-True ($calNy.StatusCode -eq 200 -and ($calNy.Data.active_dates -contains "2026-11-19") -and -not ($calNy.Data.active_dates -contains "2026-11-20")) "Calendar summary active_dates mismatch after timezone rebuild: $($calNy.Raw)"
+    $remNy20 = $calNy.Data.reminder_dates | Where-Object { $_.date -eq "2026-11-20" } | Select-Object -First 1
+    Assert-True ($null -ne $remNy20) "Calendar summary reminder_dates missing 2026-11-20 after timezone rebuild"
+
+    $hmNy = Invoke-Api -Method "GET" -Path "/calendar/heatmap?year=2026" -Token $userToken
+    $hm19 = $hmNy.Data.days | Where-Object { $_.date -eq "2026-11-19" } | Select-Object -First 1
+    $hm20 = $hmNy.Data.days | Where-Object { $_.date -eq "2026-11-20" } | Select-Object -First 1
+    Assert-True ($null -ne $hm19 -and $hm19.notes_count -ge 1) "Heatmap 2026-11-19 notes_count mismatch after timezone rebuild"
+    Assert-True ($null -ne $hm20 -and $hm20.reminders_count -ge 1) "Heatmap 2026-11-20 reminders_count mismatch after timezone rebuild"
+
+    Assert-True ((Invoke-Api -Method "DELETE" -Path "/notes/$tzProbeId" -Token $userToken).StatusCode -eq 200) "Cleanup tzProbe note failed"
+    Assert-True ((Invoke-Api -Method "PUT" -Path "/auth/settings" -Token $userToken -Body @{ timezone = "Asia/Shanghai" }).StatusCode -eq 200) "Restore Asia/Shanghai failed"
+    Record-Step "TZ_REBUILD" "Verified PUT /auth/settings timezone change rebuilds date_str & reminder_dates across /notes, /calendar/summary & /calendar/heatmap"
 
     # 6. Log sanitization check
     $allLogs = ""
