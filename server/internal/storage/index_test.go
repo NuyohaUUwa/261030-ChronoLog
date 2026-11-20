@@ -285,3 +285,81 @@ func TestUserIndex_MigrationHierarchyTagsHeatmapAndInsights(t *testing.T) {
 		t.Fatalf("总字数不足 500 时 word_smith 应为未解锁")
 	}
 }
+
+func TestUserIndex_ClientRequestIDMigrationAndLookup(t *testing.T) {
+	tempDir := t.TempDir()
+	email := "idem@test.local"
+	userDir := filepath.Join(tempDir, "users", email)
+	if err := os.MkdirAll(userDir, 0755); err != nil {
+		t.Fatal(err)
+	}
+
+	// 构造不含 client_request_id 列的旧版 index.db，验证幂等迁移与部分索引创建
+	legacyDB, err := sql.Open("sqlite", filepath.Join(userDir, "index.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = legacyDB.Exec(`
+		CREATE TABLE notes_meta (
+			id TEXT PRIMARY KEY,
+			created_at TEXT NOT NULL,
+			date_str TEXT NOT NULL,
+			updated_at TEXT NOT NULL,
+			processing_status TEXT NOT NULL,
+			failure_reason TEXT NOT NULL DEFAULT '',
+			raw_content TEXT NOT NULL,
+			polished_content TEXT NOT NULL,
+			tags_json TEXT NOT NULL,
+			reminders_json TEXT NOT NULL,
+			unlock_at TEXT NOT NULL DEFAULT '',
+			mood TEXT NOT NULL DEFAULT ''
+		);
+	`)
+	if err != nil {
+		legacyDB.Close()
+		t.Fatal(err)
+	}
+	legacyDB.Close()
+
+	mgr := NewIndexManager(tempDir)
+	defer mgr.Close()
+
+	idx, err := mgr.GetUserIndex(email)
+	if err != nil {
+		t.Fatalf("GetUserIndex 幂等迁移失败: %v", err)
+	}
+
+	loc, _ := time.LoadLocation("Asia/Shanghai")
+	n1 := &Note{
+		NoteFrontMatter: NoteFrontMatter{
+			ID:               "note_req_1",
+			CreatedAt:        "2026-11-20T08:00:00+08:00",
+			UpdatedAt:        "2026-11-20T08:00:00+08:00",
+			RawContent:       "幂等测试笔记",
+			ProcessingStatus: "ready",
+			Tags:             []string{"测试"},
+			Reminders:        []Reminder{},
+			ClientRequestID:  "draft_abc_123",
+		},
+	}
+	if err := idx.IndexNote(n1, loc); err != nil {
+		t.Fatalf("IndexNote 失败: %v", err)
+	}
+
+	found, err := idx.FindNoteByClientRequestID("draft_abc_123")
+	if err != nil || found == nil || found.ID != "note_req_1" || found.ClientRequestID != "draft_abc_123" {
+		t.Fatalf("FindNoteByClientRequestID 失败: note=%+v err=%v", found, err)
+	}
+	if _, err := idx.FindNoteByClientRequestID("nonexistent"); err != ErrNoteNotFound {
+		t.Fatalf("未命中 client_request_id 应返回 ErrNoteNotFound，得到: %v", err)
+	}
+
+	// RebuildIndex 应保留 client_request_id
+	if err := idx.RebuildIndex([]*Note{n1}, loc); err != nil {
+		t.Fatalf("RebuildIndex 失败: %v", err)
+	}
+	foundAfterRebuild, err := idx.FindNoteByClientRequestID("draft_abc_123")
+	if err != nil || foundAfterRebuild.ID != "note_req_1" {
+		t.Fatalf("RebuildIndex 后 client_request_id 丢失: note=%+v err=%v", foundAfterRebuild, err)
+	}
+}

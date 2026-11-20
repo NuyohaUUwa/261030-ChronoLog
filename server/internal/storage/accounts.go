@@ -67,7 +67,7 @@ func NewAccountStore(dbPath string) (*AccountStore, error) {
 		email TEXT PRIMARY KEY COLLATE NOCASE,
 		password_hash TEXT NOT NULL,
 		ntfy_topic TEXT NOT NULL,
-		notify_channel TEXT NOT NULL DEFAULT 'bark',
+		notify_channel TEXT NOT NULL DEFAULT '',
 		webhook_url TEXT NOT NULL DEFAULT '',
 		notify_email TEXT NOT NULL DEFAULT '',
 		timezone TEXT NOT NULL DEFAULT 'Asia/Shanghai',
@@ -84,12 +84,12 @@ func NewAccountStore(dbPath string) (*AccountStore, error) {
 		return nil, fmt.Errorf("初始化 users 表失败: %w", err)
 	}
 
-	// 兼容旧数据库：幂等检查并补充新列
+	// 兼容旧数据库：幂等检查并补充新列（notify_channel 默认空串表示继承服务端全局渠道）
 	migrations := []struct {
 		column string
 		def    string
 	}{
-		{"notify_channel", "TEXT NOT NULL DEFAULT 'bark'"},
+		{"notify_channel", "TEXT NOT NULL DEFAULT ''"},
 		{"webhook_url", "TEXT NOT NULL DEFAULT ''"},
 		{"notify_email", "TEXT NOT NULL DEFAULT ''"},
 		{"timezone", "TEXT NOT NULL DEFAULT 'Asia/Shanghai'"},
@@ -179,9 +179,7 @@ func scanUserRow(scanner interface {
 		return nil, err
 	}
 	u.IsDisabled = isDisabledInt != 0
-	if strings.TrimSpace(u.NotifyChannel) == "" {
-		u.NotifyChannel = DefaultNotifyChannel
-	}
+	u.NotifyChannel = strings.ToLower(strings.TrimSpace(u.NotifyChannel))
 	if strings.TrimSpace(u.Timezone) == "" {
 		u.Timezone = DefaultTimezone
 	}
@@ -190,7 +188,7 @@ func scanUserRow(scanner interface {
 	return &u, nil
 }
 
-// CreateUser 创建新用户
+// CreateUser 创建新用户（notify_channel 默认空串，继承服务端全局渠道）
 func (s *AccountStore) CreateUser(email, passwordHash, ntfyTopic string) (*User, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -199,8 +197,8 @@ func (s *AccountStore) CreateUser(email, passwordHash, ntfyTopic string) (*User,
 	nowStr := now.Format(time.RFC3339)
 
 	stmt := `INSERT INTO users (email, password_hash, ntfy_topic, notify_channel, webhook_url, notify_email, timezone, daily_ai_quota, ai_calls_today, ai_quota_date, is_disabled, created_at, updated_at)
-	         VALUES (?, ?, ?, ?, '', '', ?, ?, 0, '', 0, ?, ?)`
-	_, err := s.db.Exec(stmt, email, passwordHash, ntfyTopic, DefaultNotifyChannel, DefaultTimezone, DefaultDailyAIQuota, nowStr, nowStr)
+	         VALUES (?, ?, ?, '', '', '', ?, ?, 0, '', 0, ?, ?)`
+	_, err := s.db.Exec(stmt, email, passwordHash, ntfyTopic, DefaultTimezone, DefaultDailyAIQuota, nowStr, nowStr)
 	if err != nil {
 		if existing, _ := s.GetUserByEmail(email); existing != nil {
 			return nil, ErrUserExists
@@ -212,7 +210,7 @@ func (s *AccountStore) CreateUser(email, passwordHash, ntfyTopic string) (*User,
 		Email:         email,
 		PasswordHash:  passwordHash,
 		NtfyTopic:     ntfyTopic,
-		NotifyChannel: DefaultNotifyChannel,
+		NotifyChannel: "",
 		Timezone:      DefaultTimezone,
 		DailyAIQuota:  DefaultDailyAIQuota,
 		AICallsToday:  0,

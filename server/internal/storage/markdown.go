@@ -49,6 +49,7 @@ type NoteFrontMatter struct {
 	Reminders        []Reminder `yaml:"reminders" json:"reminders"`
 	UnlockAt         string     `yaml:"unlock_at,omitempty" json:"unlock_at,omitempty"`
 	Mood             string     `yaml:"mood,omitempty" json:"mood,omitempty"`
+	ClientRequestID  string     `yaml:"client_request_id,omitempty" json:"client_request_id,omitempty"`
 }
 
 type Note struct {
@@ -150,6 +151,11 @@ func (s *MarkdownStore) SaveNoteRaw(email, rawContent string, loc *time.Location
 
 // SaveNoteRawWithMeta 创建并原子落盘初始随手记（支持附带时光胶囊解锁时间与情绪气象）
 func (s *MarkdownStore) SaveNoteRawWithMeta(email, rawContent, unlockAt, mood string, loc *time.Location) (*Note, error) {
+	return s.SaveNoteRawWithClientID(email, rawContent, unlockAt, mood, "", loc)
+}
+
+// SaveNoteRawWithClientID 创建并原子落盘初始随手记（支持附带客户端幂等请求 ID、时光胶囊解锁时间与情绪气象）
+func (s *MarkdownStore) SaveNoteRawWithClientID(email, rawContent, unlockAt, mood, clientRequestID string, loc *time.Location) (*Note, error) {
 	now := time.Now()
 	if loc != nil {
 		now = now.In(loc)
@@ -172,6 +178,7 @@ func (s *MarkdownStore) SaveNoteRawWithMeta(email, rawContent, unlockAt, mood st
 			Reminders:        []Reminder{},
 			UnlockAt:         strings.TrimSpace(unlockAt),
 			Mood:             strings.TrimSpace(mood),
+			ClientRequestID:  strings.TrimSpace(clientRequestID),
 		},
 		PolishedContent: "",
 	}

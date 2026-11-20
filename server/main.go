@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log"
 	"net/http"
@@ -108,7 +109,7 @@ func main() {
 	r.Use(newCORSMiddleware(cfg.Server.AllowedOrigins))
 
 	// 初始化 API 处理器
-	authHandler := api.NewAuthHandler(cfg, accountStore, dispatcher)
+	authHandler := api.NewAuthHandler(cfg, accountStore, dispatcher, mdStore, indexMgr)
 	notesHandler := api.NewNotesHandler(cfg, mdStore, indexMgr, accountStore, dynamicLLMClient, promptMgr)
 	calendarHandler := api.NewCalendarHandler(cfg, indexMgr, accountStore)
 	promptsHandler := api.NewPromptsHandler(cfg, promptMgr, dynamicLLMClient, indexMgr)
@@ -139,12 +140,21 @@ func main() {
 		apiV1.POST("/auth/register", authHandler.Register)
 		apiV1.POST("/auth/login", authHandler.Login)
 
-		// 业务接口（需 JWT 认证且账号未被停用）
+		// 业务接口（需 JWT 认证且账号处于活跃状态）
 		authRequired := apiV1.Group("")
 		authRequired.Use(auth.AuthMiddleware(cfg.Auth.JWTSecret))
-		authRequired.Use(auth.ActiveAccountMiddleware(func(email string) bool {
+		authRequired.Use(auth.ActiveAccountMiddleware(func(email string) auth.AccountStatus {
 			u, err := accountStore.GetUserByEmail(email)
-			return err == nil && u.IsDisabled
+			if err != nil {
+				if errors.Is(err, storage.ErrUserNotFound) {
+					return auth.AccountNotFound
+				}
+				return auth.AccountCheckError
+			}
+			if u.IsDisabled {
+				return auth.AccountDisabled
+			}
+			return auth.AccountActive
 		}))
 		{
 			// 用户信息与设置

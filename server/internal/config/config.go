@@ -56,17 +56,18 @@ type AIConfig struct {
 }
 
 type NotificationsConfig struct {
-	Mode                 string `yaml:"mode"`    // mock | remote
-	Channel              string `yaml:"channel"` // bark | ntfy | webhook | email
-	NtfyServer           string `yaml:"ntfy_server"`
-	BarkServer           string `yaml:"bark_server"`
-	SMTPHost             string `yaml:"smtp_host"`
-	SMTPPort             int    `yaml:"smtp_port"`
-	SMTPUser             string `yaml:"smtp_user"`
-	SMTPPass             string `yaml:"smtp_pass"`
-	SMTPFrom             string `yaml:"smtp_from"`
-	CheckIntervalSeconds int    `yaml:"check_interval_seconds"`
-	AppBaseURL           string `yaml:"app_base_url"`
+	Mode                 string   `yaml:"mode"`    // mock | remote
+	Channel              string   `yaml:"channel"` // bark | ntfy | webhook | email
+	NtfyServer           string   `yaml:"ntfy_server"`
+	BarkServer           string   `yaml:"bark_server"`
+	AllowedWebhookHosts  []string `yaml:"allowed_webhook_hosts"`
+	SMTPHost             string   `yaml:"smtp_host"`
+	SMTPPort             int      `yaml:"smtp_port"`
+	SMTPUser             string   `yaml:"smtp_user"`
+	SMTPPass             string   `yaml:"smtp_pass"`
+	SMTPFrom             string   `yaml:"smtp_from"`
+	CheckIntervalSeconds int      `yaml:"check_interval_seconds"`
+	AppBaseURL           string   `yaml:"app_base_url"`
 }
 
 type PromptsConfig struct {
@@ -193,6 +194,9 @@ func LoadConfig() (*Config, error) {
 	}
 	if val := os.Getenv("NTFY_SERVER"); val != "" {
 		cfg.Notifications.NtfyServer = val
+	}
+	if val := os.Getenv("ALLOWED_WEBHOOK_HOSTS"); val != "" {
+		cfg.Notifications.AllowedWebhookHosts = parseCommaSeparated(val)
 	}
 	if val := os.Getenv("SMTP_HOST"); val != "" {
 		cfg.Notifications.SMTPHost = strings.TrimSpace(val)

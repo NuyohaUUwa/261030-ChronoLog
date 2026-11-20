@@ -3,6 +3,7 @@ package scheduler
 import (
 	"bytes"
 	"context"
+	"crypto/tls"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -10,6 +11,7 @@ import (
 	"mime"
 	"net"
 	"net/http"
+	"net/netip"
 	"net/smtp"
 	"net/url"
 	"path/filepath"
@@ -146,14 +148,325 @@ func (n *NtfySender) Send(ctx context.Context, topic, title, body, clickURL stri
 	return nil
 }
 
-type WebhookSender struct {
-	httpClient *http.Client
+// ErrWebhookTargetBlocked 表示 Webhook 目标地址被 SSRF 防护策略拦截
+var ErrWebhookTargetBlocked = errors.New("webhook 目标地址不在允许范围（禁止访问内网或本机地址）")
+
+var (
+	cgnatPrefix        = netip.MustParsePrefix("100.64.0.0/10")
+	thisNetPrefix      = netip.MustParsePrefix("0.0.0.0/8")
+	reservedIPv4Prefix = netip.MustParsePrefix("240.0.0.0/4")
+)
+
+type webhookAllowRule struct {
+	host    string
+	port    string
+	ip      netip.Addr
+	hasIP   bool
+	cidr    netip.Prefix
+	hasCIDR bool
 }
 
-func NewWebhookSender() *WebhookSender {
-	return &WebhookSender{
-		httpClient: newNoRedirectHTTPClient(),
+func normalizeWebhookHost(host string) string {
+	trimmed := strings.TrimSpace(host)
+	trimmed = strings.TrimPrefix(trimmed, "[")
+	trimmed = strings.TrimSuffix(trimmed, "]")
+	return strings.TrimSuffix(strings.ToLower(trimmed), ".")
+}
+
+func parseWebhookIP(host string) (netip.Addr, bool) {
+	if addr, err := netip.ParseAddr(host); err == nil {
+		return addr.Unmap().WithZone(""), true
 	}
+	return netip.Addr{}, false
+}
+
+func parseWebhookAllowRules(allowedHosts []string) []webhookAllowRule {
+	rules := make([]webhookAllowRule, 0, len(allowedHosts))
+	for _, raw := range allowedHosts {
+		entry := strings.TrimSpace(raw)
+		if entry == "" {
+			continue
+		}
+		if prefix, err := netip.ParsePrefix(entry); err == nil {
+			masked := prefix.Masked()
+			if masked.Addr().Is4In6() {
+				unmapped := masked.Addr().Unmap()
+				bits := masked.Bits() - 96
+				if bits >= 0 && bits <= 32 {
+					masked = netip.PrefixFrom(unmapped, bits).Masked()
+				}
+			}
+			rules = append(rules, webhookAllowRule{cidr: masked, hasCIDR: true})
+			continue
+		}
+		bare := strings.TrimSuffix(strings.TrimPrefix(entry, "["), "]")
+		if addr, err := netip.ParseAddr(bare); err == nil {
+			rules = append(rules, webhookAllowRule{ip: addr.Unmap().WithZone(""), hasIP: true})
+			continue
+		}
+		if h, p, err := net.SplitHostPort(entry); err == nil && strings.TrimSpace(p) != "" {
+			normHost := normalizeWebhookHost(h)
+			if addr, isIP := parseWebhookIP(normHost); isIP {
+				rules = append(rules, webhookAllowRule{ip: addr, hasIP: true, port: strings.TrimSpace(p)})
+			} else if normHost != "" {
+				rules = append(rules, webhookAllowRule{host: normHost, port: strings.TrimSpace(p)})
+			}
+			continue
+		}
+		if normHost := normalizeWebhookHost(entry); normHost != "" {
+			rules = append(rules, webhookAllowRule{host: normHost})
+		}
+	}
+	return rules
+}
+
+func isRestrictedWebhookIP(ip netip.Addr) bool {
+	ip = ip.Unmap().WithZone("")
+	if !ip.IsValid() {
+		return true
+	}
+	if ip.IsLoopback() || ip.IsPrivate() || ip.IsLinkLocalUnicast() ||
+		ip.IsLinkLocalMulticast() || ip.IsInterfaceLocalMulticast() ||
+		ip.IsMulticast() || ip.IsUnspecified() {
+		return true
+	}
+	if ip.Is4() {
+		return cgnatPrefix.Contains(ip) || thisNetPrefix.Contains(ip) || reservedIPv4Prefix.Contains(ip)
+	}
+	return false
+}
+
+func isRestrictedWebhookHostname(host string) bool {
+	if host == "" {
+		return true
+	}
+	if host == "localhost" || strings.HasSuffix(host, ".localhost") ||
+		host == "local" || strings.HasSuffix(host, ".local") ||
+		host == "internal" || strings.HasSuffix(host, ".internal") {
+		return true
+	}
+	if !strings.Contains(host, ".") {
+		return true
+	}
+	parts := strings.Split(host, ".")
+	last := parts[len(parts)-1]
+	if last != "" {
+		if _, err := strconv.ParseUint(last, 0, 64); err == nil {
+			return true
+		}
+	}
+	return false
+}
+
+func matchesAllowRules(host, port string, ip *netip.Addr, rules []webhookAllowRule) bool {
+	var parsedHostIP netip.Addr
+	var hasHostIP bool
+	if ip != nil {
+		parsedHostIP = ip.Unmap().WithZone("")
+		hasHostIP = parsedHostIP.IsValid()
+	} else if hIP, ok := parseWebhookIP(host); ok {
+		parsedHostIP = hIP
+		hasHostIP = true
+	}
+
+	for _, rule := range rules {
+		if rule.port != "" && rule.port != port {
+			continue
+		}
+		if rule.hasCIDR {
+			if hasHostIP && rule.cidr.Contains(parsedHostIP) {
+				return true
+			}
+			continue
+		}
+		if rule.hasIP {
+			if hasHostIP && rule.ip == parsedHostIP {
+				return true
+			}
+			continue
+		}
+		if rule.host != "" && host != "" && rule.host == host {
+			return true
+		}
+	}
+	return false
+}
+
+func effectiveWebhookPort(u *url.URL) string {
+	if p := strings.TrimSpace(u.Port()); p != "" {
+		return p
+	}
+	if strings.EqualFold(u.Scheme, "https") {
+		return "443"
+	}
+	return "80"
+}
+
+func defaultLookupIPAddr(ctx context.Context, host string) ([]net.IPAddr, error) {
+	return net.DefaultResolver.LookupIPAddr(ctx, host)
+}
+
+// IsWebhookTargetAllowed 校验 Webhook URL 格式合法性及管理员允许目标范围（SSRF 防护）
+func IsWebhookTargetAllowed(rawURL string, allowedHosts []string) error {
+	return isWebhookTargetAllowedWithLookup(context.Background(), rawURL, allowedHosts, defaultLookupIPAddr)
+}
+
+func isWebhookTargetAllowedWithLookup(
+	ctx context.Context,
+	rawURL string,
+	allowedHosts []string,
+	lookupFn func(ctx context.Context, host string) ([]net.IPAddr, error),
+) error {
+	targetURL := strings.TrimSpace(rawURL)
+	if targetURL == "" {
+		return errors.New("webhook url 不能为空")
+	}
+	parsed, parseErr := url.Parse(targetURL)
+	if parseErr != nil || (parsed.Scheme != "http" && parsed.Scheme != "https") || strings.TrimSpace(parsed.Hostname()) == "" || parsed.User != nil {
+		return errors.New("webhook url 必须是合法且无内嵌凭据的 HTTP(S) 地址")
+	}
+
+	host := normalizeWebhookHost(parsed.Hostname())
+	port := effectiveWebhookPort(parsed)
+	rules := parseWebhookAllowRules(allowedHosts)
+
+	if ip, isIP := parseWebhookIP(host); isIP {
+		if isRestrictedWebhookIP(ip) && !matchesAllowRules(host, port, &ip, rules) {
+			return ErrWebhookTargetBlocked
+		}
+		return nil
+	}
+
+	if isRestrictedWebhookHostname(host) {
+		if !matchesAllowRules(host, port, nil, rules) {
+			return ErrWebhookTargetBlocked
+		}
+		return nil
+	}
+
+	if lookupFn == nil {
+		lookupFn = defaultLookupIPAddr
+	}
+	lookupCtx, cancel := context.WithTimeout(ctx, 2*time.Second)
+	defer cancel()
+	addrs, err := lookupFn(lookupCtx, host)
+	if err != nil || len(addrs) == 0 {
+		// 常见域名在离线或 DNS 暂不可达环境下放行至拨号阶段由 DialContext 强制校验
+		return nil
+	}
+
+	for _, a := range addrs {
+		ip, ok := netip.AddrFromSlice(a.IP)
+		if !ok {
+			continue
+		}
+		ip = ip.Unmap().WithZone("")
+		if isRestrictedWebhookIP(ip) && !matchesAllowRules(host, port, &ip, rules) {
+			return ErrWebhookTargetBlocked
+		}
+	}
+	return nil
+}
+
+type WebhookSender struct {
+	httpClient   *http.Client
+	allowedHosts []string
+	lookupIPAddr func(ctx context.Context, host string) ([]net.IPAddr, error)
+	dialContext  func(ctx context.Context, network, addr string) (net.Conn, error)
+}
+
+func NewWebhookSender(allowedHosts ...[]string) *WebhookSender {
+	var flat []string
+	for _, group := range allowedHosts {
+		for _, h := range group {
+			if trimmed := strings.TrimSpace(h); trimmed != "" {
+				flat = append(flat, trimmed)
+			}
+		}
+	}
+	dialer := &net.Dialer{Timeout: 10 * time.Second}
+	w := &WebhookSender{
+		allowedHosts: flat,
+		lookupIPAddr: defaultLookupIPAddr,
+		dialContext:  dialer.DialContext,
+	}
+	transport := &http.Transport{
+		DialContext:           w.safeDialContext,
+		TLSHandshakeTimeout:   10 * time.Second,
+		ExpectContinueTimeout: 1 * time.Second,
+		DisableKeepAlives:     true,
+		ForceAttemptHTTP2:     true,
+	}
+	w.httpClient = &http.Client{
+		Timeout:       10 * time.Second,
+		Transport:     transport,
+		CheckRedirect: func(req *http.Request, via []*http.Request) error { return http.ErrUseLastResponse },
+	}
+	return w
+}
+
+func (w *WebhookSender) safeDialContext(ctx context.Context, network, addr string) (net.Conn, error) {
+	host, port, err := net.SplitHostPort(addr)
+	if err != nil {
+		return nil, err
+	}
+	cleanHost := normalizeWebhookHost(host)
+	rules := parseWebhookAllowRules(w.allowedHosts)
+
+	dialFn := w.dialContext
+	if dialFn == nil {
+		dialFn = (&net.Dialer{Timeout: 10 * time.Second}).DialContext
+	}
+
+	if ip, isIP := parseWebhookIP(cleanHost); isIP {
+		if isRestrictedWebhookIP(ip) && !matchesAllowRules(cleanHost, port, &ip, rules) {
+			return nil, ErrWebhookTargetBlocked
+		}
+		return dialFn(ctx, network, net.JoinHostPort(ip.String(), port))
+	}
+
+	if isRestrictedWebhookHostname(cleanHost) && !matchesAllowRules(cleanHost, port, nil, rules) {
+		return nil, ErrWebhookTargetBlocked
+	}
+
+	lookupFn := w.lookupIPAddr
+	if lookupFn == nil {
+		lookupFn = defaultLookupIPAddr
+	}
+	addrs, err := lookupFn(ctx, cleanHost)
+	if err != nil || len(addrs) == 0 {
+		return nil, errors.New("webhook 域名解析失败")
+	}
+
+	validatedTargets := make([]string, 0, len(addrs))
+	for _, a := range addrs {
+		ip, ok := netip.AddrFromSlice(a.IP)
+		if !ok {
+			continue
+		}
+		ip = ip.Unmap().WithZone("")
+		if isRestrictedWebhookIP(ip) && !matchesAllowRules(cleanHost, port, &ip, rules) {
+			return nil, ErrWebhookTargetBlocked
+		}
+		ipStr := ip.String()
+		if a.Zone != "" {
+			ipStr = ipStr + "%" + a.Zone
+		}
+		validatedTargets = append(validatedTargets, net.JoinHostPort(ipStr, port))
+	}
+	if len(validatedTargets) == 0 {
+		return nil, ErrWebhookTargetBlocked
+	}
+
+	var lastErr error
+	for _, targetAddr := range validatedTargets {
+		conn, dialErr := dialFn(ctx, network, targetAddr)
+		if dialErr == nil {
+			return conn, nil
+		}
+		lastErr = dialErr
+	}
+	return nil, lastErr
 }
 
 type webhookPayload struct {
@@ -168,12 +481,8 @@ type webhookPayload struct {
 
 func (w *WebhookSender) Send(ctx context.Context, topic, title, body, clickURL string) error {
 	targetURL := strings.TrimSpace(topic)
-	if targetURL == "" {
-		return errors.New("webhook url 不能为空")
-	}
-	parsed, parseErr := url.Parse(targetURL)
-	if parseErr != nil || (parsed.Scheme != "http" && parsed.Scheme != "https") || strings.TrimSpace(parsed.Hostname()) == "" || parsed.User != nil {
-		return errors.New("webhook url 必须是合法且无内嵌凭据的 HTTP(S) 地址")
+	if err := isWebhookTargetAllowedWithLookup(ctx, targetURL, w.allowedHosts, w.lookupIPAddr); err != nil {
+		return err
 	}
 
 	textMsg := fmt.Sprintf("%s\n%s", title, body)
@@ -203,6 +512,9 @@ func (w *WebhookSender) Send(ctx context.Context, topic, title, body, clickURL s
 
 	resp, err := w.httpClient.Do(req)
 	if err != nil {
+		if errors.Is(err, ErrWebhookTargetBlocked) {
+			return ErrWebhookTargetBlocked
+		}
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}
@@ -238,8 +550,104 @@ func NewEmailSender(host string, port int, user, pass, from string, mockMode boo
 		pass:     pass,
 		from:     strings.TrimSpace(from),
 		mockMode: mockMode,
-		sendMail: smtp.SendMail,
 	}
+}
+
+func (e *EmailSender) sendSMTPWithContext(ctx context.Context, addr string, auth smtp.Auth, fromAddr string, to []string, msg []byte) error {
+	deadline, hasDeadline := ctx.Deadline()
+	if !hasDeadline {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, 15*time.Second)
+		defer cancel()
+		deadline, _ = ctx.Deadline()
+	}
+
+	dialer := &net.Dialer{}
+	conn, err := dialer.DialContext(ctx, "tcp", addr)
+	if err != nil {
+		return err
+	}
+	_ = conn.SetDeadline(deadline)
+
+	done := make(chan struct{})
+	var closeOnce sync.Once
+	closeConn := func() {
+		closeOnce.Do(func() {
+			_ = conn.Close()
+		})
+	}
+	defer closeConn()
+	defer close(done)
+
+	go func() {
+		select {
+		case <-ctx.Done():
+			closeConn()
+		case <-done:
+		}
+	}()
+
+	var client *smtp.Client
+	if e.port == 465 {
+		tlsCfg := &tls.Config{
+			ServerName: e.host,
+			MinVersion: tls.VersionTLS12,
+		}
+		tlsConn := tls.Client(conn, tlsCfg)
+		if err := tlsConn.HandshakeContext(ctx); err != nil {
+			return err
+		}
+		client, err = smtp.NewClient(tlsConn, e.host)
+		if err != nil {
+			return err
+		}
+	} else {
+		client, err = smtp.NewClient(conn, e.host)
+		if err != nil {
+			return err
+		}
+		if ok, _ := client.Extension("STARTTLS"); ok {
+			tlsCfg := &tls.Config{
+				ServerName: e.host,
+				MinVersion: tls.VersionTLS12,
+			}
+			if err := client.StartTLS(tlsCfg); err != nil {
+				_ = client.Close()
+				return err
+			}
+		}
+	}
+	defer func() {
+		_ = client.Close()
+	}()
+
+	if auth != nil {
+		if ok, _ := client.Extension("AUTH"); ok {
+			if err := client.Auth(auth); err != nil {
+				return err
+			}
+		}
+	}
+	if err := client.Mail(fromAddr); err != nil {
+		return err
+	}
+	for _, rcpt := range to {
+		if err := client.Rcpt(rcpt); err != nil {
+			return err
+		}
+	}
+	wc, err := client.Data()
+	if err != nil {
+		return err
+	}
+	if _, err := wc.Write(msg); err != nil {
+		_ = wc.Close()
+		return err
+	}
+	if err := wc.Close(); err != nil {
+		return err
+	}
+	return client.Quit()
 }
 
 func (e *EmailSender) Send(ctx context.Context, topic, title, body, clickURL string) error {
@@ -286,11 +694,16 @@ func (e *EmailSender) Send(ctx context.Context, topic, title, body, clickURL str
 	}
 	addr := net.JoinHostPort(e.host, strconv.Itoa(e.port))
 
-	sendFn := e.sendMail
-	if sendFn == nil {
-		sendFn = smtp.SendMail
+	var sendErr error
+	if e.sendMail != nil {
+		sendErr = e.sendMail(addr, auth, fromAddr, []string{recipient}, []byte(rawMsg))
+	} else {
+		sendErr = e.sendSMTPWithContext(ctx, addr, auth, fromAddr, []string{recipient}, []byte(rawMsg))
 	}
-	if err := sendFn(addr, auth, fromAddr, []string{recipient}, []byte(rawMsg)); err != nil {
+	if sendErr != nil {
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
 		return errors.New("email 发送失败 (SMTP 服务异常或配置有误)")
 	}
 	return nil
@@ -331,6 +744,7 @@ func NewDispatcherFromConfig(cfg *config.Config) *Dispatcher {
 	barkServer := "https://api.day.app"
 	ntfyServer := "https://ntfy.sh"
 	var smtpHost, smtpUser, smtpPass, smtpFrom string
+	var allowedWebhookHosts []string
 	smtpPort := 587
 	if cfg != nil {
 		if cfg.Notifications.Mode != "" {
@@ -345,6 +759,7 @@ func NewDispatcherFromConfig(cfg *config.Config) *Dispatcher {
 		if cfg.Notifications.NtfyServer != "" {
 			ntfyServer = cfg.Notifications.NtfyServer
 		}
+		allowedWebhookHosts = cfg.Notifications.AllowedWebhookHosts
 		smtpHost = cfg.Notifications.SMTPHost
 		smtpPort = cfg.Notifications.SMTPPort
 		smtpUser = cfg.Notifications.SMTPUser
@@ -356,7 +771,7 @@ func NewDispatcherFromConfig(cfg *config.Config) *Dispatcher {
 	senders := map[string]NotificationSender{
 		"bark":    NewBarkSender(barkServer),
 		"ntfy":    NewNtfySender(ntfyServer),
-		"webhook": NewWebhookSender(),
+		"webhook": NewWebhookSender(allowedWebhookHosts),
 		"email":   NewEmailSender(smtpHost, smtpPort, smtpUser, smtpPass, smtpFrom, isMock),
 	}
 	return NewDispatcher(mode, defaultCh, senders)
@@ -427,6 +842,8 @@ type Scheduler struct {
 	loc           *time.Location
 	checkInterval time.Duration
 	stopChan      chan struct{}
+	stopCtx       context.Context
+	stopCancel    context.CancelFunc
 	wg            sync.WaitGroup
 	running       bool
 	mu            sync.Mutex
@@ -447,6 +864,7 @@ func NewScheduler(
 	if checkInterval <= 0 {
 		checkInterval = 60 * time.Second
 	}
+	stopCtx, stopCancel := context.WithCancel(context.Background())
 	return &Scheduler{
 		baseDataDir:   baseDataDir,
 		appBaseURL:    appBaseURL,
@@ -457,6 +875,8 @@ func NewScheduler(
 		loc:           loc,
 		checkInterval: checkInterval,
 		stopChan:      make(chan struct{}),
+		stopCtx:       stopCtx,
+		stopCancel:    stopCancel,
 		sentCache:     make(map[string]time.Time),
 	}
 }
@@ -476,6 +896,9 @@ func (s *Scheduler) Start() {
 		return
 	}
 	s.running = true
+	s.stopChan = make(chan struct{})
+	s.stopCtx, s.stopCancel = context.WithCancel(context.Background())
+	stopCh := s.stopChan
 	s.mu.Unlock()
 
 	s.wg.Add(1)
@@ -489,7 +912,7 @@ func (s *Scheduler) Start() {
 
 		for {
 			select {
-			case <-s.stopChan:
+			case <-stopCh:
 				return
 			case <-ticker.C:
 				s.checkAndDispatch()
@@ -506,6 +929,9 @@ func (s *Scheduler) Stop() {
 		return
 	}
 	s.running = false
+	if s.stopCancel != nil {
+		s.stopCancel()
+	}
 	close(s.stopChan)
 	s.mu.Unlock()
 
@@ -525,9 +951,16 @@ func (s *Scheduler) checkAndDispatch() {
 
 	s.mu.Lock()
 	dispatcher := s.dispatcher
+	parentCtx := s.stopCtx
 	s.mu.Unlock()
+	if parentCtx == nil {
+		parentCtx = context.Background()
+	}
 
 	for _, email := range userDirs {
+		if parentCtx.Err() != nil {
+			return
+		}
 		notes, err := s.mdStore.ListAllNotes(email)
 		if err != nil {
 			continue
@@ -572,7 +1005,7 @@ func (s *Scheduler) checkAndDispatch() {
 						}
 						s.sentMu.Unlock()
 
-						ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+						ctx, cancel := context.WithTimeout(parentCtx, 10*time.Second)
 						clickURL := fmt.Sprintf("%s/?note_id=%s", strings.TrimSuffix(baseURL, "/"), noteID)
 
 						var sendErr error
@@ -582,6 +1015,10 @@ func (s *Scheduler) checkAndDispatch() {
 							sendErr = s.sender.Send(ctx, topic, "ChronoLog 备忘提醒", rem.Title, clickURL)
 						}
 						cancel()
+
+						if parentCtx.Err() != nil {
+							return
+						}
 
 						if sendErr != nil {
 							log.Printf("[提醒推送失败] 笔记ID: %s, 提醒ID: %s: %v", noteID, remID, sendErr)

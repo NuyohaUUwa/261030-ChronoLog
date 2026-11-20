@@ -50,8 +50,16 @@ func TestAccountStore_IdempotentMigrationAndQuotaAndSettings(t *testing.T) {
 	if err != nil {
 		t.Fatalf("读取迁移后历史用户失败: %v", err)
 	}
-	if legacyUser.NotifyChannel != "bark" || legacyUser.Timezone != "Asia/Shanghai" || legacyUser.DailyAIQuota != 50 || legacyUser.IsDisabled {
-		t.Fatalf("迁移默认值不符合预期: %+v", legacyUser)
+	if legacyUser.NotifyChannel != "" || legacyUser.Timezone != "Asia/Shanghai" || legacyUser.DailyAIQuota != 50 || legacyUser.IsDisabled {
+		t.Fatalf("迁移默认值不符合预期（notify_channel 应为空串以继承服务端默认）: %+v", legacyUser)
+	}
+
+	createdUser, err := store.CreateUser("fresh@test.local", "hash_fresh", "topic_fresh")
+	if err != nil {
+		t.Fatalf("CreateUser 失败: %v", err)
+	}
+	if createdUser.NotifyChannel != "" {
+		t.Fatalf("新用户默认 notify_channel 应为空串以继承服务端默认，得到 %q", createdUser.NotifyChannel)
 	}
 
 	// 2. 更新多渠道与个人时区设置

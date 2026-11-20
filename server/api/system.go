@@ -233,14 +233,16 @@ func (h *SystemHandler) TestAIConfig(c *gin.Context) {
 }
 
 type SystemUserSummary struct {
-	Email         string    `json:"email"`
-	IsAdmin       bool      `json:"is_admin"`
-	NotifyChannel string    `json:"notify_channel"`
-	DailyAIQuota  int       `json:"daily_ai_quota"`
-	AICallsToday  int       `json:"ai_calls_today"`
-	IsDisabled    bool      `json:"is_disabled"`
-	NotesCount    int       `json:"notes_count"`
-	CreatedAt     time.Time `json:"created_at"`
+	Email                string    `json:"email"`
+	IsAdmin              bool      `json:"is_admin"`
+	NotifyChannel        string    `json:"notify_channel"`
+	NotifyChannelMode    string    `json:"notify_channel_mode"`
+	DefaultNotifyChannel string    `json:"default_notify_channel"`
+	DailyAIQuota         int       `json:"daily_ai_quota"`
+	AICallsToday         int       `json:"ai_calls_today"`
+	IsDisabled           bool      `json:"is_disabled"`
+	NotesCount           int       `json:"notes_count"`
+	CreatedAt            time.Time `json:"created_at"`
 }
 
 // ListUsers 获取所有注册账号列表、AI 配额及笔记数量（管理员专属）
@@ -263,15 +265,18 @@ func (h *SystemHandler) ListUsers(c *gin.Context) {
 			}
 		}
 
+		effectiveCh, chMode, defaultCh := resolveNotifyChannelDisplay(h.cfg, u.NotifyChannel)
 		items = append(items, SystemUserSummary{
-			Email:         u.Email,
-			IsAdmin:       h.cfg.IsAdmin(u.Email),
-			NotifyChannel: u.NotifyChannel,
-			DailyAIQuota:  u.DailyAIQuota,
-			AICallsToday:  storage.EffectiveAICallsToday(u, todayStr),
-			IsDisabled:    u.IsDisabled,
-			NotesCount:    notesCount,
-			CreatedAt:     u.CreatedAt,
+			Email:                u.Email,
+			IsAdmin:              h.cfg.IsAdmin(u.Email),
+			NotifyChannel:        effectiveCh,
+			NotifyChannelMode:    chMode,
+			DefaultNotifyChannel: defaultCh,
+			DailyAIQuota:         u.DailyAIQuota,
+			AICallsToday:         storage.EffectiveAICallsToday(u, todayStr),
+			IsDisabled:           u.IsDisabled,
+			NotesCount:           notesCount,
+			CreatedAt:            u.CreatedAt,
 		})
 	}
 

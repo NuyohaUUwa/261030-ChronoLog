@@ -1,6 +1,7 @@
 package storage
 
 import (
+	"errors"
 	"log"
 	"os"
 	"path/filepath"
@@ -16,6 +17,13 @@ type fileSnapshot struct {
 	size        int64
 }
 
+type scanResult struct {
+	snapshots   map[string]fileSnapshot
+	globalErr   error
+	failedUsers map[string]bool
+	failedFiles map[string]bool
+}
+
 // FileWatcher 跨平台无 CGO 轮询监听器，实时同步外部增删改的 Markdown 笔记至 SQLite 索引
 type FileWatcher struct {
 	baseDataDir  string
@@ -24,6 +32,9 @@ type FileWatcher struct {
 	accountStore *AccountStore
 	loc          *time.Location
 	pollInterval time.Duration
+
+	listUserDirsFn func(string) ([]string, error)
+	readDirFn      func(string) ([]os.DirEntry, error)
 
 	snapshots map[string]fileSnapshot
 	mu        sync.Mutex
@@ -66,7 +77,10 @@ func (w *FileWatcher) Start() {
 	}
 	w.running = true
 	w.stopChan = make(chan struct{})
-	w.snapshots = w.scanDisk()
+	scan := w.scanDisk()
+	if scan.globalErr == nil {
+		w.snapshots = scan.snapshots
+	}
 	stopCh := w.stopChan
 	w.mu.Unlock()
 
@@ -101,12 +115,29 @@ func (w *FileWatcher) Stop() {
 	w.wg.Wait()
 }
 
-func (w *FileWatcher) scanDisk() map[string]fileSnapshot {
-	result := make(map[string]fileSnapshot)
+func (w *FileWatcher) scanDisk() scanResult {
+	res := scanResult{
+		snapshots:   make(map[string]fileSnapshot),
+		failedUsers: make(map[string]bool),
+		failedFiles: make(map[string]bool),
+	}
+
+	listFn := w.listUserDirsFn
+	if listFn == nil {
+		listFn = ListUserDirs
+	}
+	readDirFn := w.readDirFn
+	if readDirFn == nil {
+		readDirFn = os.ReadDir
+	}
+
 	usersDir := filepath.Join(w.baseDataDir, "users")
-	users, err := ListUserDirs(usersDir)
+	users, err := listFn(usersDir)
 	if err != nil {
-		return result
+		if !os.IsNotExist(err) && !errors.Is(err, os.ErrNotExist) {
+			res.globalErr = err
+		}
+		return res
 	}
 
 	for _, userDir := range users {
@@ -115,8 +146,12 @@ func (w *FileWatcher) scanDisk() map[string]fileSnapshot {
 			continue
 		}
 		notesDir := filepath.Join(usersDir, userDir, "notes")
-		entries, err := os.ReadDir(notesDir)
+		entries, err := readDirFn(notesDir)
 		if err != nil {
+			if !os.IsNotExist(err) && !errors.Is(err, os.ErrNotExist) {
+				res.failedUsers[safeEmail] = true
+				log.Printf("[FileWatcher] 扫描用户笔记目录失败 (%s)，保留旧快照: %v", safeEmail, err)
+			}
 			continue
 		}
 		for _, entry := range entries {
@@ -127,12 +162,14 @@ func (w *FileWatcher) scanDisk() map[string]fileSnapshot {
 			if err := ValidateNoteID(noteID); err != nil {
 				continue
 			}
+			key := safeEmail + "/" + noteID
 			info, err := entry.Info()
 			if err != nil {
+				res.failedFiles[key] = true
+				log.Printf("[FileWatcher] 读取笔记文件元信息失败 (%s)，保留旧快照: %v", key, err)
 				continue
 			}
-			key := safeEmail + "/" + noteID
-			result[key] = fileSnapshot{
+			res.snapshots[key] = fileSnapshot{
 				email:       safeEmail,
 				noteID:      noteID,
 				modTimeNano: info.ModTime().UnixNano(),
@@ -140,23 +177,27 @@ func (w *FileWatcher) scanDisk() map[string]fileSnapshot {
 			}
 		}
 	}
-	return result
+	return res
 }
 
 func (w *FileWatcher) syncOnce() {
-	current := w.scanDisk()
+	scan := w.scanDisk()
+	if scan.globalErr != nil {
+		log.Printf("[FileWatcher] 扫描用户根目录失败，跳过本轮同步以保留索引快照: %v", scan.globalErr)
+		return
+	}
 
 	w.mu.Lock()
 	prev := w.snapshots
 	w.mu.Unlock()
 
-	next := make(map[string]fileSnapshot, len(current))
+	next := make(map[string]fileSnapshot, len(prev))
 	for k, v := range prev {
 		next[k] = v
 	}
 
 	// 1. 检测新增与修改文件
-	for key, curSnap := range current {
+	for key, curSnap := range scan.snapshots {
 		oldSnap, exists := prev[key]
 		if !exists || oldSnap.modTimeNano != curSnap.modTimeNano || oldSnap.size != curSnap.size {
 			note, err := w.mdStore.ReadNote(curSnap.email, curSnap.noteID)
@@ -185,9 +226,12 @@ func (w *FileWatcher) syncOnce() {
 		}
 	}
 
-	// 2. 检测已删除文件
+	// 2. 检测已删除文件（扫描失败的用户或文件保留 prev 快照，绝不误删索引）
 	for key, oldSnap := range prev {
-		if _, stillExists := current[key]; !stillExists {
+		if scan.failedUsers[oldSnap.email] || scan.failedFiles[key] {
+			continue
+		}
+		if _, stillExists := scan.snapshots[key]; !stillExists {
 			idx, err := w.indexMgr.GetUserIndex(oldSnap.email)
 			if err != nil {
 				log.Printf("[FileWatcher] 获取用户索引失败: %v", err)

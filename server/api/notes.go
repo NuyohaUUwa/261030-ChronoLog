@@ -8,8 +8,10 @@ import (
 	"log"
 	"math/big"
 	"net/http"
+	"regexp"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 	"unicode/utf8"
 
@@ -21,6 +23,8 @@ import (
 	"chronolog/server/internal/storage"
 )
 
+var clientRequestIDRegex = regexp.MustCompile(`^[a-zA-Z0-9_\-\.]+$`)
+
 type NotesHandler struct {
 	cfg          *config.Config
 	mdStore      *storage.MarkdownStore
@@ -28,6 +32,13 @@ type NotesHandler struct {
 	accountStore *storage.AccountStore
 	llmClient    llm.Client
 	promptMgr    *prompt.PromptManager
+	createLocks  sync.Map // normalized email -> *sync.Mutex
+}
+
+func (h *NotesHandler) getCreateLock(email string) *sync.Mutex {
+	key := strings.ToLower(strings.TrimSpace(email))
+	val, _ := h.createLocks.LoadOrStore(key, &sync.Mutex{})
+	return val.(*sync.Mutex)
 }
 
 func NewNotesHandler(
@@ -49,9 +60,10 @@ func NewNotesHandler(
 }
 
 type CreateNoteRequest struct {
-	RawContent string `json:"raw_content" binding:"required"`
-	UnlockAt   string `json:"unlock_at,omitempty"`
-	Mood       string `json:"mood,omitempty"`
+	RawContent      string `json:"raw_content" binding:"required"`
+	UnlockAt        string `json:"unlock_at,omitempty"`
+	Mood            string `json:"mood,omitempty"`
+	ClientRequestID string `json:"client_request_id,omitempty"`
 }
 
 type UpdateNoteRequest struct {
@@ -123,19 +135,63 @@ func (h *NotesHandler) CreateNote(c *gin.Context) {
 		return
 	}
 
+	clientReqID := req.ClientRequestID
+	if clientReqID != "" {
+		if len(clientReqID) > 128 || !clientRequestIDRegex.MatchString(clientReqID) {
+			c.JSON(http.StatusBadRequest, gin.H{"error": gin.H{"code": "INVALID_PARAMS", "message": "client_request_id 格式不合法"}})
+			return
+		}
+	}
+
+	// 按用户邮箱加锁保护“查重 -> 落盘 -> 建索引”原子段，确保跨账号互不阻塞
+	mu := h.getCreateLock(email)
+	mu.Lock()
+	locked := true
+	defer func() {
+		if locked {
+			mu.Unlock()
+		}
+	}()
+
+	idx, idxErr := h.indexMgr.GetUserIndex(email)
+	if clientReqID != "" && idxErr == nil {
+		existing, findErr := idx.FindNoteByClientRequestID(clientReqID)
+		if findErr == nil && existing != nil {
+			locked = false
+			mu.Unlock()
+			c.JSON(http.StatusOK, gin.H{
+				"id":           existing.ID,
+				"status":       existing.ProcessingStatus,
+				"deduplicated": true,
+			})
+			return
+		}
+		if findErr != nil && !errors.Is(findErr, storage.ErrNoteNotFound) {
+			locked = false
+			mu.Unlock()
+			c.JSON(http.StatusInternalServerError, gin.H{"error": gin.H{"code": "INDEX_ERROR", "message": "检索幂等记录失败"}})
+			return
+		}
+	}
+
 	// 1. 毫秒级保存权威原稿至 Markdown 文件
-	note, err := h.mdStore.SaveNoteRawWithMeta(email, req.RawContent, unlockAt, mood, userLoc)
+	note, err := h.mdStore.SaveNoteRawWithClientID(email, req.RawContent, unlockAt, mood, clientReqID, userLoc)
 	if err != nil {
+		locked = false
+		mu.Unlock()
 		c.JSON(http.StatusInternalServerError, gin.H{"error": gin.H{"code": "STORAGE_ERROR", "message": "保存笔记原稿失败: " + err.Error()}})
 		return
 	}
 
-	// 2. 同步写入 SQLite 检索元数据，确保创建后立即被查询到
-	if idx, err := h.indexMgr.GetUserIndex(email); err == nil {
+	// 2. 同步写入 SQLite 检索元数据，确保创建后立即被查询到与幂等查重可见
+	if idxErr == nil {
 		if indexErr := idx.IndexNote(note, userLoc); indexErr != nil {
 			log.Printf("[索引警告] 初始创建笔记索引写入失败: %v", indexErr)
 		}
 	}
+
+	locked = false
+	mu.Unlock()
 
 	// 3. 异步启动 AI 处理流水线
 	go h.ProcessNoteAsync(email, note.ID, note.CurrentTaskID)

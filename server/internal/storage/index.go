@@ -3,6 +3,7 @@ package storage
 import (
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"math"
 	"os"
@@ -152,7 +153,8 @@ func (m *IndexManager) GetUserIndex(email string) (*UserIndex, error) {
 		tags_json TEXT NOT NULL,
 		reminders_json TEXT NOT NULL,
 		unlock_at TEXT NOT NULL DEFAULT '',
-		mood TEXT NOT NULL DEFAULT ''
+		mood TEXT NOT NULL DEFAULT '',
+		client_request_id TEXT NOT NULL DEFAULT ''
 	);
 
 	CREATE INDEX IF NOT EXISTS idx_notes_date ON notes_meta(date_str);
@@ -178,10 +180,15 @@ func (m *IndexManager) GetUserIndex(email string) (*UserIndex, error) {
 	}{
 		{"unlock_at", "TEXT NOT NULL DEFAULT ''"},
 		{"mood", "TEXT NOT NULL DEFAULT ''"},
+		{"client_request_id", "TEXT NOT NULL DEFAULT ''"},
 	}
 	if err := ensureTableColumns(db, "notes_meta", migrations); err != nil {
 		db.Close()
 		return nil, fmt.Errorf("迁移 notes_meta 表结构失败: %w", err)
+	}
+	if _, err := db.Exec(`CREATE INDEX IF NOT EXISTS idx_notes_client_req ON notes_meta(client_request_id) WHERE client_request_id != '';`); err != nil {
+		db.Close()
+		return nil, fmt.Errorf("创建 client_request_id 索引失败: %w", err)
 	}
 
 	idx := &UserIndex{
@@ -220,8 +227,8 @@ func (u *UserIndex) IndexNote(note *Note, loc *time.Location) error {
 
 	// 插入或更新元数据
 	metaStmt := `
-	INSERT INTO notes_meta (id, created_at, date_str, updated_at, processing_status, failure_reason, raw_content, polished_content, tags_json, reminders_json, unlock_at, mood)
-	VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+	INSERT INTO notes_meta (id, created_at, date_str, updated_at, processing_status, failure_reason, raw_content, polished_content, tags_json, reminders_json, unlock_at, mood, client_request_id)
+	VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 	ON CONFLICT(id) DO UPDATE SET
 		created_at = excluded.created_at,
 		date_str = excluded.date_str,
@@ -233,9 +240,10 @@ func (u *UserIndex) IndexNote(note *Note, loc *time.Location) error {
 		tags_json = excluded.tags_json,
 		reminders_json = excluded.reminders_json,
 		unlock_at = excluded.unlock_at,
-		mood = excluded.mood;
+		mood = excluded.mood,
+		client_request_id = excluded.client_request_id;
 	`
-	if _, err := tx.Exec(metaStmt, note.ID, note.CreatedAt, dateStr, note.UpdatedAt, note.ProcessingStatus, note.FailureReason, note.RawContent, note.PolishedContent, string(tagsJSON), string(remindersJSON), note.UnlockAt, note.Mood); err != nil {
+	if _, err := tx.Exec(metaStmt, note.ID, note.CreatedAt, dateStr, note.UpdatedAt, note.ProcessingStatus, note.FailureReason, note.RawContent, note.PolishedContent, string(tagsJSON), string(remindersJSON), note.UnlockAt, note.Mood, note.ClientRequestID); err != nil {
 		return fmt.Errorf("写入 notes_meta 失败: %w", err)
 	}
 
@@ -343,7 +351,7 @@ func (u *UserIndex) QueryNotes(filter NoteFilter) ([]*Note, int, error) {
 	}
 
 	// 查询分页数据
-	dataQuery := fmt.Sprintf("SELECT m.id, m.created_at, m.updated_at, m.processing_status, m.failure_reason, m.raw_content, m.polished_content, m.tags_json, m.reminders_json, m.unlock_at, m.mood FROM %s%s ORDER BY m.created_at DESC, m.id DESC LIMIT ? OFFSET ?", fromClause, whereClause)
+	dataQuery := fmt.Sprintf("SELECT m.id, m.created_at, m.updated_at, m.processing_status, m.failure_reason, m.raw_content, m.polished_content, m.tags_json, m.reminders_json, m.unlock_at, m.mood, m.client_request_id FROM %s%s ORDER BY m.created_at DESC, m.id DESC LIMIT ? OFFSET ?", fromClause, whereClause)
 	queryArgs := append(args, filter.Limit, offset)
 
 	rows, err := u.db.Query(dataQuery, queryArgs...)
@@ -354,23 +362,52 @@ func (u *UserIndex) QueryNotes(filter NoteFilter) ([]*Note, int, error) {
 
 	var notes []*Note
 	for rows.Next() {
-		var n Note
-		var tagsJSON, remindersJSON string
-		if err := rows.Scan(&n.ID, &n.CreatedAt, &n.UpdatedAt, &n.ProcessingStatus, &n.FailureReason, &n.RawContent, &n.PolishedContent, &tagsJSON, &remindersJSON, &n.UnlockAt, &n.Mood); err != nil {
+		n, err := scanNoteMetaRow(rows)
+		if err != nil {
 			return nil, 0, err
 		}
-		_ = json.Unmarshal([]byte(tagsJSON), &n.Tags)
-		_ = json.Unmarshal([]byte(remindersJSON), &n.Reminders)
-		if n.Tags == nil {
-			n.Tags = []string{}
-		}
-		if n.Reminders == nil {
-			n.Reminders = []Reminder{}
-		}
-		notes = append(notes, &n)
+		notes = append(notes, n)
 	}
 
-	return notes, total, nil
+	return notes, total, rows.Err()
+}
+
+// FindNoteByClientRequestID 按客户端幂等请求 ID 查找当前用户已有笔记
+func (u *UserIndex) FindNoteByClientRequestID(clientReqID string) (*Note, error) {
+	u.mu.RLock()
+	defer u.mu.RUnlock()
+
+	trimmed := strings.TrimSpace(clientReqID)
+	if trimmed == "" {
+		return nil, ErrNoteNotFound
+	}
+
+	row := u.db.QueryRow(`SELECT id, created_at, updated_at, processing_status, failure_reason, raw_content, polished_content, tags_json, reminders_json, unlock_at, mood, client_request_id FROM notes_meta WHERE client_request_id = ? LIMIT 1`, trimmed)
+	note, err := scanNoteMetaRow(row)
+	if err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return nil, ErrNoteNotFound
+		}
+		return nil, err
+	}
+	return note, nil
+}
+
+func scanNoteMetaRow(scanner interface{ Scan(dest ...any) error }) (*Note, error) {
+	var n Note
+	var tagsJSON, remindersJSON string
+	if err := scanner.Scan(&n.ID, &n.CreatedAt, &n.UpdatedAt, &n.ProcessingStatus, &n.FailureReason, &n.RawContent, &n.PolishedContent, &tagsJSON, &remindersJSON, &n.UnlockAt, &n.Mood, &n.ClientRequestID); err != nil {
+		return nil, err
+	}
+	_ = json.Unmarshal([]byte(tagsJSON), &n.Tags)
+	_ = json.Unmarshal([]byte(remindersJSON), &n.Reminders)
+	if n.Tags == nil {
+		n.Tags = []string{}
+	}
+	if n.Reminders == nil {
+		n.Reminders = []Reminder{}
+	}
+	return &n, nil
 }
 
 // GetCalendarSummary 聚合双模日历数据
@@ -529,10 +566,10 @@ func (u *UserIndex) RebuildIndex(notes []*Note, loc *time.Location) error {
 		tagsText := strings.Join(note.Tags, " ")
 
 		metaStmt := `
-		INSERT INTO notes_meta (id, created_at, date_str, updated_at, processing_status, failure_reason, raw_content, polished_content, tags_json, reminders_json, unlock_at, mood)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+		INSERT INTO notes_meta (id, created_at, date_str, updated_at, processing_status, failure_reason, raw_content, polished_content, tags_json, reminders_json, unlock_at, mood, client_request_id)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 		`
-		if _, err := tx.Exec(metaStmt, note.ID, note.CreatedAt, dateStr, note.UpdatedAt, note.ProcessingStatus, note.FailureReason, note.RawContent, note.PolishedContent, string(tagsJSON), string(remindersJSON), note.UnlockAt, note.Mood); err != nil {
+		if _, err := tx.Exec(metaStmt, note.ID, note.CreatedAt, dateStr, note.UpdatedAt, note.ProcessingStatus, note.FailureReason, note.RawContent, note.PolishedContent, string(tagsJSON), string(remindersJSON), note.UnlockAt, note.Mood, note.ClientRequestID); err != nil {
 			return err
 		}
 
@@ -577,7 +614,7 @@ func (u *UserIndex) ListAllMetaNotes() ([]*Note, error) {
 }
 
 func (u *UserIndex) listAllMetaNotesLocked() ([]*Note, error) {
-	rows, err := u.db.Query(`SELECT id, created_at, updated_at, processing_status, failure_reason, raw_content, polished_content, tags_json, reminders_json, unlock_at, mood FROM notes_meta ORDER BY created_at DESC, id DESC`)
+	rows, err := u.db.Query(`SELECT id, created_at, updated_at, processing_status, failure_reason, raw_content, polished_content, tags_json, reminders_json, unlock_at, mood, client_request_id FROM notes_meta ORDER BY created_at DESC, id DESC`)
 	if err != nil {
 		return nil, err
 	}
@@ -585,20 +622,11 @@ func (u *UserIndex) listAllMetaNotesLocked() ([]*Note, error) {
 
 	notes := make([]*Note, 0)
 	for rows.Next() {
-		var n Note
-		var tagsJSON, remindersJSON string
-		if err := rows.Scan(&n.ID, &n.CreatedAt, &n.UpdatedAt, &n.ProcessingStatus, &n.FailureReason, &n.RawContent, &n.PolishedContent, &tagsJSON, &remindersJSON, &n.UnlockAt, &n.Mood); err != nil {
+		n, err := scanNoteMetaRow(rows)
+		if err != nil {
 			return nil, err
 		}
-		_ = json.Unmarshal([]byte(tagsJSON), &n.Tags)
-		_ = json.Unmarshal([]byte(remindersJSON), &n.Reminders)
-		if n.Tags == nil {
-			n.Tags = []string{}
-		}
-		if n.Reminders == nil {
-			n.Reminders = []Reminder{}
-		}
-		notes = append(notes, &n)
+		notes = append(notes, n)
 	}
 	return notes, rows.Err()
 }

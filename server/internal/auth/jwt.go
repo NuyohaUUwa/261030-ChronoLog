@@ -95,22 +95,64 @@ func AuthMiddleware(secret string) gin.HandlerFunc {
 	}
 }
 
-// ActiveAccountMiddleware 拦截已被管理员停用的账号（返回 403 ACCOUNT_DISABLED）
-func ActiveAccountMiddleware(isDisabledFn func(email string) bool) gin.HandlerFunc {
+// AccountStatus 账号状态枚举，用于认证中间件严格区分活跃、停用、缺失与校验异常
+type AccountStatus int
+
+const (
+	AccountActive AccountStatus = iota
+	AccountDisabled
+	AccountNotFound
+	AccountCheckError
+)
+
+// ActiveAccountMiddleware 严格校验账号状态，仅在明确查询成功且处于活跃状态时放行
+func ActiveAccountMiddleware(checkFn func(email string) AccountStatus) gin.HandlerFunc {
 	return func(c *gin.Context) {
-		if isDisabledFn != nil {
-			email := c.GetString("user_email")
-			if email != "" && isDisabledFn(email) {
-				c.AbortWithStatusJSON(http.StatusForbidden, gin.H{
-					"error": gin.H{
-						"code":    "ACCOUNT_DISABLED",
-						"message": "该账号已被管理员停用",
-					},
-				})
-				return
-			}
+		email := strings.TrimSpace(c.GetString("user_email"))
+		if email == "" {
+			c.AbortWithStatusJSON(http.StatusUnauthorized, gin.H{
+				"error": gin.H{
+					"code":    "UNAUTHORIZED",
+					"message": "凭据缺少用户身份标识",
+				},
+			})
+			return
 		}
-		c.Next()
+		if checkFn == nil {
+			c.AbortWithStatusJSON(http.StatusServiceUnavailable, gin.H{
+				"error": gin.H{
+					"code":    "SERVICE_UNAVAILABLE",
+					"message": "账号状态校验服务不可用",
+				},
+			})
+			return
+		}
+
+		switch checkFn(email) {
+		case AccountActive:
+			c.Next()
+		case AccountDisabled:
+			c.AbortWithStatusJSON(http.StatusForbidden, gin.H{
+				"error": gin.H{
+					"code":    "ACCOUNT_DISABLED",
+					"message": "该账号已被管理员停用",
+				},
+			})
+		case AccountNotFound:
+			c.AbortWithStatusJSON(http.StatusUnauthorized, gin.H{
+				"error": gin.H{
+					"code":    "USER_NOT_FOUND",
+					"message": "账号不存在或已被删除",
+				},
+			})
+		default:
+			c.AbortWithStatusJSON(http.StatusServiceUnavailable, gin.H{
+				"error": gin.H{
+					"code":    "SERVICE_UNAVAILABLE",
+					"message": "账号状态校验失败，请稍后重试",
+				},
+			})
+		}
 	}
 }
 

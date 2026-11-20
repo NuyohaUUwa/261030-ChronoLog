@@ -2,16 +2,21 @@ package api
 
 import (
 	"bytes"
+	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
+	"sync"
 	"testing"
 	"time"
 
 	"github.com/gin-gonic/gin"
+	_ "modernc.org/sqlite"
 
 	"chronolog/server/internal/auth"
 	"chronolog/server/internal/config"
@@ -21,11 +26,25 @@ import (
 	"chronolog/server/internal/storage"
 )
 
-func setupTestServer(t *testing.T) (*gin.Engine, *config.Config, func()) {
+type testServerEnv struct {
+	router       *gin.Engine
+	cfg          *config.Config
+	authHandler  *AuthHandler
+	accountStore *storage.AccountStore
+	mdStore      *storage.MarkdownStore
+	indexMgr     *storage.IndexManager
+	cleanup      func()
+}
+
+func setupTestServerFull(t *testing.T, mutateCfg func(*config.Config), prepareDir func(tempDir string)) *testServerEnv {
+	t.Helper()
 	gin.SetMode(gin.TestMode)
 	tempDir, err := os.MkdirTemp("", "chronolog_api_test_*")
 	if err != nil {
 		t.Fatal(err)
+	}
+	if prepareDir != nil {
+		prepareDir(tempDir)
 	}
 
 	loc, _ := time.LoadLocation("Asia/Shanghai")
@@ -49,6 +68,9 @@ func setupTestServer(t *testing.T) (*gin.Engine, *config.Config, func()) {
 			AppBaseURL: "https://chronolog.uufang.space",
 		},
 		Location: loc,
+	}
+	if mutateCfg != nil {
+		mutateCfg(cfg)
 	}
 
 	promptsPath := filepath.Join(tempDir, "prompts.yaml")
@@ -83,7 +105,7 @@ constraints: ""
 	dynamicClient := llm.NewDynamicClient(llmClient)
 
 	dispatcher := scheduler.NewDispatcherFromConfig(cfg)
-	authHandler := NewAuthHandler(cfg, accountStore, dispatcher)
+	authHandler := NewAuthHandler(cfg, accountStore, dispatcher, mdStore, indexMgr)
 	notesHandler := NewNotesHandler(cfg, mdStore, indexMgr, accountStore, dynamicClient, promptMgr)
 	calendarHandler := NewCalendarHandler(cfg, indexMgr, accountStore)
 	promptsHandler := NewPromptsHandler(cfg, promptMgr, dynamicClient, indexMgr)
@@ -100,9 +122,18 @@ constraints: ""
 
 		authRequired := apiV1.Group("")
 		authRequired.Use(auth.AuthMiddleware(cfg.Auth.JWTSecret))
-		authRequired.Use(auth.ActiveAccountMiddleware(func(email string) bool {
+		authRequired.Use(auth.ActiveAccountMiddleware(func(email string) auth.AccountStatus {
 			u, err := accountStore.GetUserByEmail(email)
-			return err == nil && u.IsDisabled
+			if err != nil {
+				if errors.Is(err, storage.ErrUserNotFound) {
+					return auth.AccountNotFound
+				}
+				return auth.AccountCheckError
+			}
+			if u.IsDisabled {
+				return auth.AccountDisabled
+			}
+			return auth.AccountActive
 		}))
 		{
 			authRequired.GET("/auth/me", authHandler.GetMe)
@@ -142,7 +173,20 @@ constraints: ""
 		os.RemoveAll(tempDir)
 	}
 
-	return r, cfg, cleanup
+	return &testServerEnv{
+		router:       r,
+		cfg:          cfg,
+		authHandler:  authHandler,
+		accountStore: accountStore,
+		mdStore:      mdStore,
+		indexMgr:     indexMgr,
+		cleanup:      cleanup,
+	}
+}
+
+func setupTestServer(t *testing.T) (*gin.Engine, *config.Config, func()) {
+	env := setupTestServerFull(t, nil, nil)
+	return env.router, env.cfg, env.cleanup
 }
 
 func TestAPI_AuthAndNoteWorkflow(t *testing.T) {
@@ -663,8 +707,9 @@ func TestAPI_AdminAIConfig(t *testing.T) {
 }
 
 func TestAPI_MultiChannelSettingsAndTestNotify(t *testing.T) {
-	r, cfg, cleanup := setupTestServer(t)
-	defer cleanup()
+	env := setupTestServerFull(t, nil, nil)
+	defer env.cleanup()
+	r, cfg := env.router, env.cfg
 
 	// 注册用户
 	regBody, _ := json.Marshal(map[string]string{"email": "notify_user@test.local", "password": "password123"})
@@ -673,16 +718,24 @@ func TestAPI_MultiChannelSettingsAndTestNotify(t *testing.T) {
 	r.ServeHTTP(w, req)
 	var regResp AuthResponse
 	_ = json.Unmarshal(w.Body.Bytes(), &regResp)
-	if regResp.NotifyChannel != "bark" || regResp.Timezone != "Asia/Shanghai" || regResp.DailyAIQuota != 50 {
+	if regResp.NotifyChannel != "bark" || regResp.NotifyChannelMode != "inherit" || regResp.DefaultNotifyChannel != "bark" || regResp.Timezone != "Asia/Shanghai" || regResp.DailyAIQuota != 50 {
 		t.Fatalf("注册默认扩展字段不匹配: %+v", regResp)
 	}
 
-	// 1. 校验非法参数（非法时区 / 非法 webhook_url / 空主机名 / 内嵌凭据 / 非法 channel）
+	// 1. 校验非法参数与默认 SSRF 阻断（含 127.0.0.1 / 169.254.169.254 / 10.0.0.1 / [::1] / localhost / *.local / *.internal / 单标签）
 	badCases := []map[string]string{
 		{"timezone": "Invalid/Zone"},
 		{"webhook_url": "ftp://bad.example/hook"},
 		{"webhook_url": "http://:8080/hook"},
 		{"webhook_url": "http://user:pass@example.com/hook"},
+		{"webhook_url": "http://127.0.0.1:8080/hook"},
+		{"webhook_url": "http://169.254.169.254/latest/meta-data/"},
+		{"webhook_url": "http://10.0.0.1/hook"},
+		{"webhook_url": "http://[::1]:8080/hook"},
+		{"webhook_url": "http://localhost:8080/hook"},
+		{"webhook_url": "http://bot.local/hook"},
+		{"webhook_url": "http://metadata.google.internal/hook"},
+		{"webhook_url": "http://redis/hook"},
 		{"notify_channel": "sms"},
 	}
 	for _, bc := range badCases {
@@ -692,7 +745,24 @@ func TestAPI_MultiChannelSettingsAndTestNotify(t *testing.T) {
 		req.Header.Set("Authorization", "Bearer "+regResp.Token)
 		r.ServeHTTP(w, req)
 		if w.Code != http.StatusBadRequest {
-			t.Fatalf("非法配置 %v 预期返回 400，实际: %d %s", bc, w.Code, w.Body.String())
+			t.Fatalf("非法配置或默认受限 SSRF 目标 %v 预期返回 400，实际: %d %s", bc, w.Code, w.Body.String())
+		}
+	}
+
+	for _, ssrfURL := range []string{
+		"http://127.0.0.1:8080/hook",
+		"http://169.254.169.254/latest/meta-data/",
+		"http://10.0.0.1/hook",
+		"http://[::1]:8080/hook",
+		"http://localhost:8080/hook",
+	} {
+		body, _ := json.Marshal(map[string]string{"notify_channel": "webhook", "webhook_url": ssrfURL})
+		w = httptest.NewRecorder()
+		req, _ = http.NewRequest(http.MethodPost, "/api/v1/auth/settings/test-notify", bytes.NewReader(body))
+		req.Header.Set("Authorization", "Bearer "+regResp.Token)
+		r.ServeHTTP(w, req)
+		if w.Code != http.StatusBadRequest {
+			t.Fatalf("test-notify 对未放行内网目标 %q 应返回 400，实际: %d %s", ssrfURL, w.Code, w.Body.String())
 		}
 	}
 
@@ -721,7 +791,7 @@ func TestAPI_MultiChannelSettingsAndTestNotify(t *testing.T) {
 	}
 	var meResp map[string]any
 	_ = json.Unmarshal(w.Body.Bytes(), &meResp)
-	if meResp["notify_channel"] != "webhook" || meResp["webhook_url"] != "https://hooks.example.com/chronolog" || meResp["timezone"] != "Asia/Tokyo" {
+	if meResp["notify_channel"] != "webhook" || meResp["notify_channel_mode"] != "custom" || meResp["webhook_url"] != "https://hooks.example.com/chronolog" || meResp["timezone"] != "Asia/Tokyo" {
 		t.Fatalf("GET /auth/me 字段未持久化: %+v", meResp)
 	}
 
@@ -739,7 +809,7 @@ func TestAPI_MultiChannelSettingsAndTestNotify(t *testing.T) {
 		t.Fatalf("test-notify 返回格式不符: %+v", testNotifyResp)
 	}
 
-	// 5. Remote 模式下通过本地 httptest Webhook 实测一键推送
+	// 5. Remote 模式下未配置 AllowedWebhookHosts 时应阻断本地 httptest，显式允许 127.0.0.1 并重建 dispatcher 后才可成功
 	var hookCalled bool
 	hookSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		hookCalled = true
@@ -756,8 +826,19 @@ func TestAPI_MultiChannelSettingsAndTestNotify(t *testing.T) {
 	req, _ = http.NewRequest(http.MethodPost, "/api/v1/auth/settings/test-notify", bytes.NewReader(remoteBody))
 	req.Header.Set("Authorization", "Bearer "+regResp.Token)
 	r.ServeHTTP(w, req)
+	if w.Code != http.StatusBadRequest || hookCalled {
+		t.Fatalf("未允许 127.0.0.1 时 remote test-notify 应返回 400 且不触发回调: code=%d hookCalled=%v body=%s", w.Code, hookCalled, w.Body.String())
+	}
+
+	cfg.Notifications.AllowedWebhookHosts = []string{"127.0.0.1"}
+	env.authHandler.SetDispatcher(scheduler.NewDispatcherFromConfig(cfg))
+
+	w = httptest.NewRecorder()
+	req, _ = http.NewRequest(http.MethodPost, "/api/v1/auth/settings/test-notify", bytes.NewReader(remoteBody))
+	req.Header.Set("Authorization", "Bearer "+regResp.Token)
+	r.ServeHTTP(w, req)
 	if w.Code != http.StatusOK || !hookCalled {
-		t.Fatalf("remote test-notify 失败: code=%d hookCalled=%v body=%s", w.Code, hookCalled, w.Body.String())
+		t.Fatalf("允许 127.0.0.1 并重建 dispatcher 后 remote test-notify 失败: code=%d hookCalled=%v body=%s", w.Code, hookCalled, w.Body.String())
 	}
 }
 
@@ -1117,4 +1198,474 @@ func TestAPI_TimeCapsuleMoodSerendipityHeatmapAndInsights(t *testing.T) {
 		t.Fatalf("insights 情绪/徽章异常: %+v", ins)
 	}
 	_ = lockedID
+}
+
+func TestAPI_CreateNoteClientRequestIDIdempotency(t *testing.T) {
+	env := setupTestServerFull(t, nil, nil)
+	defer env.cleanup()
+	r := env.router
+
+	registerUser := func(email string) string {
+		body, _ := json.Marshal(map[string]string{"email": email, "password": "password123"})
+		w := httptest.NewRecorder()
+		req, _ := http.NewRequest(http.MethodPost, "/api/v1/auth/register", bytes.NewReader(body))
+		r.ServeHTTP(w, req)
+		if w.Code != http.StatusOK {
+			t.Fatalf("注册失败 %s: %d %s", email, w.Code, w.Body.String())
+		}
+		var resp AuthResponse
+		_ = json.Unmarshal(w.Body.Bytes(), &resp)
+		return resp.Token
+	}
+
+	tokenA := registerUser("idem_a@test.local")
+	tokenB := registerUser("idem_b@test.local")
+
+	// 1. 非法 client_request_id 应返回 400
+	for _, badReqID := range []string{"../escape", "bad id with space", "bad/slash", strings.Repeat("x", 129)} {
+		body, _ := json.Marshal(map[string]string{"raw_content": "无效请求ID", "client_request_id": badReqID})
+		w := httptest.NewRecorder()
+		req, _ := http.NewRequest(http.MethodPost, "/api/v1/notes", bytes.NewReader(body))
+		req.Header.Set("Authorization", "Bearer "+tokenA)
+		r.ServeHTTP(w, req)
+		if w.Code != http.StatusBadRequest {
+			t.Fatalf("非法 client_request_id %q 应返回 400，实际 %d", badReqID, w.Code)
+		}
+	}
+
+	// 2. 串行重复提交相同 client_request_id：首次 202，重复 200 且返回同一 id 与 deduplicated:true
+	payload1, _ := json.Marshal(map[string]string{
+		"raw_content":       "离线草稿幂等投递内容",
+		"client_request_id": "draft_1732000000.uuid-1",
+	})
+	w := httptest.NewRecorder()
+	req, _ := http.NewRequest(http.MethodPost, "/api/v1/notes", bytes.NewReader(payload1))
+	req.Header.Set("Authorization", "Bearer "+tokenA)
+	r.ServeHTTP(w, req)
+	if w.Code != http.StatusAccepted {
+		t.Fatalf("首次创建笔记应返回 202，实际 %d %s", w.Code, w.Body.String())
+	}
+	var firstResp map[string]any
+	_ = json.Unmarshal(w.Body.Bytes(), &firstResp)
+	firstID, _ := firstResp["id"].(string)
+	if firstID == "" {
+		t.Fatalf("首次创建缺少 note id: %+v", firstResp)
+	}
+
+	time.Sleep(80 * time.Millisecond)
+
+	w = httptest.NewRecorder()
+	req, _ = http.NewRequest(http.MethodPost, "/api/v1/notes", bytes.NewReader(payload1))
+	req.Header.Set("Authorization", "Bearer "+tokenA)
+	r.ServeHTTP(w, req)
+	if w.Code != http.StatusOK {
+		t.Fatalf("重复提交相同 client_request_id 应返回 200，实际 %d %s", w.Code, w.Body.String())
+	}
+	var dupResp map[string]any
+	_ = json.Unmarshal(w.Body.Bytes(), &dupResp)
+	if dupResp["id"] != firstID || dupResp["deduplicated"] != true {
+		t.Fatalf("幂等返回字段不符: %+v (want id=%s, deduplicated=true)", dupResp, firstID)
+	}
+
+	// 校验仅扣减一次 AI 配额且仅落盘一条笔记
+	w = httptest.NewRecorder()
+	req, _ = http.NewRequest(http.MethodGet, "/api/v1/auth/me", nil)
+	req.Header.Set("Authorization", "Bearer "+tokenA)
+	r.ServeHTTP(w, req)
+	var meA map[string]any
+	_ = json.Unmarshal(w.Body.Bytes(), &meA)
+	if meA["ai_calls_today"] != float64(1) {
+		t.Fatalf("幂等去重后不应重复触发 AI，期望 ai_calls_today=1，实际=%v", meA["ai_calls_today"])
+	}
+
+	// 3. 并发重复提交测试：同用户同时发起 5 个相同 client_request_id 请求，仅创建 1 条笔记
+	const workers = 5
+	concBody, _ := json.Marshal(map[string]string{
+		"raw_content":       "并发幂等测试正文",
+		"client_request_id": "draft_concurrent_999",
+	})
+	var wg sync.WaitGroup
+	var mu sync.Mutex
+	codes := make([]int, 0, workers)
+	ids := make(map[string]bool)
+	dedupCount := 0
+	for i := 0; i < workers; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			rec := httptest.NewRecorder()
+			rq, _ := http.NewRequest(http.MethodPost, "/api/v1/notes", bytes.NewReader(concBody))
+			rq.Header.Set("Authorization", "Bearer "+tokenA)
+			r.ServeHTTP(rec, rq)
+
+			var res map[string]any
+			_ = json.Unmarshal(rec.Body.Bytes(), &res)
+			mu.Lock()
+			codes = append(codes, rec.Code)
+			if id, ok := res["id"].(string); ok && id != "" {
+				ids[id] = true
+			}
+			if d, ok := res["deduplicated"].(bool); ok && d {
+				dedupCount++
+			}
+			mu.Unlock()
+		}()
+	}
+	wg.Wait()
+	time.Sleep(100 * time.Millisecond)
+
+	if len(ids) != 1 || dedupCount != workers-1 {
+		t.Fatalf("并发幂等异常: codes=%v ids=%v dedupCount=%d", codes, ids, dedupCount)
+	}
+	acceptedCount := 0
+	for _, code := range codes {
+		if code == http.StatusAccepted {
+			acceptedCount++
+		} else if code != http.StatusOK {
+			t.Fatalf("并发响应包含非 200/202 状态码: %v", codes)
+		}
+	}
+	if acceptedCount != 1 {
+		t.Fatalf("并发创建应仅有 1 次返回 202，实际 %d (codes=%v)", acceptedCount, codes)
+	}
+
+	notesA, err := env.mdStore.ListAllNotes("idem_a@test.local")
+	if err != nil || len(notesA) != 2 {
+		t.Fatalf("User A 磁盘应仅有 2 条笔记，实际 %d (err=%v)", len(notesA), err)
+	}
+
+	// 4. 不同用户提交相同 client_request_id 互不影响，应各自创建笔记
+	w = httptest.NewRecorder()
+	req, _ = http.NewRequest(http.MethodPost, "/api/v1/notes", bytes.NewReader(concBody))
+	req.Header.Set("Authorization", "Bearer "+tokenB)
+	r.ServeHTTP(w, req)
+	if w.Code != http.StatusAccepted {
+		t.Fatalf("不同用户相同 client_request_id 应独立创建返回 202，实际 %d %s", w.Code, w.Body.String())
+	}
+	var respB map[string]any
+	_ = json.Unmarshal(w.Body.Bytes(), &respB)
+	idB, _ := respB["id"].(string)
+	if idB == "" || ids[idB] {
+		t.Fatalf("User B 笔记 ID 应独立生成且不同于 User A: idB=%s idsA=%v", idB, ids)
+	}
+	time.Sleep(80 * time.Millisecond)
+}
+
+func TestAPI_UpdateTimezoneRebuildsIndex(t *testing.T) {
+	env := setupTestServerFull(t, nil, nil)
+	defer env.cleanup()
+	r := env.router
+
+	regBody, _ := json.Marshal(map[string]string{"email": "tz@test.local", "password": "password123"})
+	w := httptest.NewRecorder()
+	req, _ := http.NewRequest(http.MethodPost, "/api/v1/auth/register", bytes.NewReader(regBody))
+	r.ServeHTTP(w, req)
+	var regResp AuthResponse
+	_ = json.Unmarshal(w.Body.Bytes(), &regResp)
+	token := regResp.Token
+
+	// 写入跨 UTC 日界笔记：2026-11-19T18:30:00Z
+	// Asia/Shanghai (+08): 2026-11-20 02:30 -> 2026-11-20
+	// America/New_York (-05): 2026-11-19 13:30 -> 2026-11-19
+	// 提醒时间：2026-11-20T20:00:00Z
+	// Asia/Shanghai (+08): 2026-11-21 04:00 -> 2026-11-21
+	// America/New_York (-05): 2026-11-20 15:00 -> 2026-11-20
+	shLoc, _ := time.LoadLocation("Asia/Shanghai")
+	crossNote := &storage.Note{
+		NoteFrontMatter: storage.NoteFrontMatter{
+			ID:               "20261119_183000_tz01",
+			CreatedAt:        "2026-11-19T18:30:00Z",
+			UpdatedAt:        "2026-11-19T18:30:00Z",
+			Revision:         1,
+			RawContent:       "跨日界时区测试笔记",
+			ProcessingStatus: "ready",
+			Tags:             []string{"时区测试"},
+			Reminders: []storage.Reminder{{
+				ID:                 "rem_tz_1",
+				Title:              "跨日界提醒",
+				RemindAt:           "2026-11-20T20:00:00Z",
+				Status:             "pending",
+				NotificationStatus: "pending",
+			}},
+		},
+		PolishedContent: "跨日界测试正文",
+	}
+	if err := env.mdStore.WriteNoteAtomic("tz@test.local", crossNote); err != nil {
+		t.Fatal(err)
+	}
+	idx, err := env.indexMgr.GetUserIndex("tz@test.local")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := idx.IndexNote(crossNote, shLoc); err != nil {
+		t.Fatal(err)
+	}
+
+	// 切换前在 Asia/Shanghai 下应在 2026-11-20 可查
+	w = httptest.NewRecorder()
+	req, _ = http.NewRequest(http.MethodGet, "/api/v1/notes?date=2026-11-20", nil)
+	req.Header.Set("Authorization", "Bearer "+token)
+	r.ServeHTTP(w, req)
+	var beforeList struct {
+		Total int `json:"total"`
+	}
+	_ = json.Unmarshal(w.Body.Bytes(), &beforeList)
+	if beforeList.Total != 1 {
+		t.Fatalf("切换前 2026-11-20 应命中 1 条笔记，实际 %d", beforeList.Total)
+	}
+
+	// 修改个人时区为 America/New_York，触发同步重建索引
+	updBody, _ := json.Marshal(map[string]string{"timezone": "America/New_York"})
+	w = httptest.NewRecorder()
+	req, _ = http.NewRequest(http.MethodPut, "/api/v1/auth/settings", bytes.NewReader(updBody))
+	req.Header.Set("Authorization", "Bearer "+token)
+	r.ServeHTTP(w, req)
+	if w.Code != http.StatusOK {
+		t.Fatalf("修改时区失败: %d %s", w.Code, w.Body.String())
+	}
+
+	// 1. /notes?date= 校验：笔记创建日在 2026-11-19，提醒日在 2026-11-20，旧提醒日 2026-11-21 不再命中
+	for day, wantTotal := range map[string]int{"2026-11-19": 1, "2026-11-20": 1, "2026-11-21": 0} {
+		w = httptest.NewRecorder()
+		req, _ = http.NewRequest(http.MethodGet, "/api/v1/notes?date="+day, nil)
+		req.Header.Set("Authorization", "Bearer "+token)
+		r.ServeHTTP(w, req)
+		var listRes struct {
+			Total int `json:"total"`
+		}
+		_ = json.Unmarshal(w.Body.Bytes(), &listRes)
+		if listRes.Total != wantTotal {
+			t.Fatalf("切换时区后 /notes?date=%s 预期 total=%d，实际 %d", day, wantTotal, listRes.Total)
+		}
+	}
+
+	// 2. /calendar/summary 校验：active_dates=["2026-11-19"]，reminder_dates=[{date:"2026-11-20"}]
+	w = httptest.NewRecorder()
+	req, _ = http.NewRequest(http.MethodGet, "/api/v1/calendar/summary?year=2026&month=11", nil)
+	req.Header.Set("Authorization", "Bearer "+token)
+	r.ServeHTTP(w, req)
+	var sum storage.CalendarSummary
+	_ = json.Unmarshal(w.Body.Bytes(), &sum)
+	if len(sum.ActiveDates) != 1 || sum.ActiveDates[0] != "2026-11-19" {
+		t.Fatalf("切换时区后 calendar/summary active_dates 应为 [2026-11-19]，得到: %+v", sum.ActiveDates)
+	}
+	if len(sum.ReminderDates) != 1 || sum.ReminderDates[0].Date != "2026-11-20" {
+		t.Fatalf("切换时区后 calendar/summary reminder_dates 应为 [2026-11-20]，得到: %+v", sum.ReminderDates)
+	}
+
+	// 3. /calendar/heatmap 校验：2026-11-19 notes_count=1，2026-11-20 notes_count=0 且 reminders_count=1
+	w = httptest.NewRecorder()
+	req, _ = http.NewRequest(http.MethodGet, "/api/v1/calendar/heatmap?year=2026", nil)
+	req.Header.Set("Authorization", "Bearer "+token)
+	r.ServeHTTP(w, req)
+	var hm storage.HeatmapSummary
+	_ = json.Unmarshal(w.Body.Bytes(), &hm)
+	dayMap := make(map[string]storage.HeatmapDay)
+	for _, d := range hm.Days {
+		if d.NotesCount > 0 || d.RemindersCount > 0 {
+			dayMap[d.Date] = d
+		}
+	}
+	if dayMap["2026-11-19"].NotesCount != 1 || dayMap["2026-11-20"].NotesCount != 0 || dayMap["2026-11-20"].RemindersCount != 1 {
+		t.Fatalf("切换时区后 heatmap 日期与 summary/notes 不一致: %+v", dayMap)
+	}
+}
+
+func TestAPI_LegacyNotifyChannelInheritAndRevert(t *testing.T) {
+	legacyPass := "password123"
+	legacyHash, err := auth.HashPassword(legacyPass)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	env := setupTestServerFull(t, func(cfg *config.Config) {
+		cfg.Notifications.Channel = "ntfy"
+	}, func(tempDir string) {
+		dbPath := filepath.Join(tempDir, "accounts.db")
+		db, openErr := sql.Open("sqlite", dbPath)
+		if openErr != nil {
+			t.Fatal(openErr)
+		}
+		_, execErr := db.Exec(`
+			CREATE TABLE users (
+				email TEXT PRIMARY KEY COLLATE NOCASE,
+				password_hash TEXT NOT NULL,
+				ntfy_topic TEXT NOT NULL,
+				created_at TEXT NOT NULL,
+				updated_at TEXT NOT NULL
+			);
+			INSERT INTO users (email, password_hash, ntfy_topic, created_at, updated_at)
+			VALUES ('legacy_api@test.local', ?, 'legacy_ntfy_topic', '2026-11-01T10:00:00Z', '2026-11-01T10:00:00Z');
+		`, legacyHash)
+		db.Close()
+		if execErr != nil {
+			t.Fatal(execErr)
+		}
+	})
+	defer env.cleanup()
+	r := env.router
+
+	// 1. 旧用户登录应继承服务端全局 ntfy，且 mode="inherit"
+	loginBody, _ := json.Marshal(map[string]string{"email": "legacy_api@test.local", "password": legacyPass})
+	w := httptest.NewRecorder()
+	req, _ := http.NewRequest(http.MethodPost, "/api/v1/auth/login", bytes.NewReader(loginBody))
+	r.ServeHTTP(w, req)
+	if w.Code != http.StatusOK {
+		t.Fatalf("旧用户登录失败: %d %s", w.Code, w.Body.String())
+	}
+	var loginResp AuthResponse
+	_ = json.Unmarshal(w.Body.Bytes(), &loginResp)
+	if loginResp.NotifyChannel != "ntfy" || loginResp.NotifyChannelMode != "inherit" || loginResp.DefaultNotifyChannel != "ntfy" {
+		t.Fatalf("旧用户登录渠道继承语义异常: %+v", loginResp)
+	}
+
+	// 2. GET /auth/me 一致返回 inherit 语义
+	w = httptest.NewRecorder()
+	req, _ = http.NewRequest(http.MethodGet, "/api/v1/auth/me", nil)
+	req.Header.Set("Authorization", "Bearer "+loginResp.Token)
+	r.ServeHTTP(w, req)
+	var meResp map[string]any
+	_ = json.Unmarshal(w.Body.Bytes(), &meResp)
+	if meResp["notify_channel"] != "ntfy" || meResp["notify_channel_mode"] != "inherit" || meResp["default_notify_channel"] != "ntfy" {
+		t.Fatalf("GET /auth/me 渠道语义异常: %+v", meResp)
+	}
+
+	// 3. 管理员查看 /system/users 应看到该用户为 inherit + ntfy
+	regAdmin, _ := json.Marshal(map[string]string{
+		"email":     "admin@test.local",
+		"password":  "adminpass123",
+		"admin_key": "test-admin-setup-key",
+	})
+	w = httptest.NewRecorder()
+	req, _ = http.NewRequest(http.MethodPost, "/api/v1/auth/register", bytes.NewReader(regAdmin))
+	r.ServeHTTP(w, req)
+	var adminResp AuthResponse
+	_ = json.Unmarshal(w.Body.Bytes(), &adminResp)
+
+	w = httptest.NewRecorder()
+	req, _ = http.NewRequest(http.MethodGet, "/api/v1/system/users", nil)
+	req.Header.Set("Authorization", "Bearer "+adminResp.Token)
+	r.ServeHTTP(w, req)
+	var usersResp struct {
+		Users []SystemUserSummary `json:"users"`
+	}
+	_ = json.Unmarshal(w.Body.Bytes(), &usersResp)
+	var foundLegacy *SystemUserSummary
+	for i := range usersResp.Users {
+		if usersResp.Users[i].Email == "legacy_api@test.local" {
+			foundLegacy = &usersResp.Users[i]
+		}
+	}
+	if foundLegacy == nil || foundLegacy.NotifyChannel != "ntfy" || foundLegacy.NotifyChannelMode != "inherit" || foundLegacy.DefaultNotifyChannel != "ntfy" {
+		t.Fatalf("ListUsers 旧用户渠道语义异常: %+v", foundLegacy)
+	}
+
+	// 4. 显式选择自定义渠道 webhook -> mode 变为 custom
+	customBody, _ := json.Marshal(map[string]string{
+		"notify_channel": "webhook",
+		"webhook_url":    "https://hooks.example.com/custom",
+	})
+	w = httptest.NewRecorder()
+	req, _ = http.NewRequest(http.MethodPut, "/api/v1/auth/settings", bytes.NewReader(customBody))
+	req.Header.Set("Authorization", "Bearer "+loginResp.Token)
+	r.ServeHTTP(w, req)
+	if w.Code != http.StatusOK {
+		t.Fatalf("切换自定义渠道失败: %d %s", w.Code, w.Body.String())
+	}
+	var updCustom map[string]any
+	_ = json.Unmarshal(w.Body.Bytes(), &updCustom)
+	if updCustom["notify_channel"] != "webhook" || updCustom["notify_channel_mode"] != "custom" || updCustom["default_notify_channel"] != "ntfy" {
+		t.Fatalf("切换自定义渠道响应不符: %+v", updCustom)
+	}
+
+	// 5. 传 "inherit" 与 "" 均可恢复继承服务端默认（数据库存回 ""）
+	for _, resetVal := range []string{"inherit", ""} {
+		if resetVal == "" {
+			// 先切到 bark 再验证空串 "" 也能恢复 inherit
+			barkBody, _ := json.Marshal(map[string]string{"notify_channel": "bark"})
+			w = httptest.NewRecorder()
+			req, _ = http.NewRequest(http.MethodPut, "/api/v1/auth/settings", bytes.NewReader(barkBody))
+			req.Header.Set("Authorization", "Bearer "+loginResp.Token)
+			r.ServeHTTP(w, req)
+			if w.Code != http.StatusOK {
+				t.Fatalf("切回 bark 失败: %d", w.Code)
+			}
+		}
+
+		resetBody, _ := json.Marshal(map[string]string{"notify_channel": resetVal})
+		w = httptest.NewRecorder()
+		req, _ = http.NewRequest(http.MethodPut, "/api/v1/auth/settings", bytes.NewReader(resetBody))
+		req.Header.Set("Authorization", "Bearer "+loginResp.Token)
+		r.ServeHTTP(w, req)
+		if w.Code != http.StatusOK {
+			t.Fatalf("恢复 inherit (%q) 失败: %d %s", resetVal, w.Code, w.Body.String())
+		}
+		var resetResp map[string]any
+		_ = json.Unmarshal(w.Body.Bytes(), &resetResp)
+		if resetResp["notify_channel"] != "ntfy" || resetResp["notify_channel_mode"] != "inherit" {
+			t.Fatalf("恢复 inherit (%q) 响应不符: %+v", resetVal, resetResp)
+		}
+		dbUser, err := env.accountStore.GetUserByEmail("legacy_api@test.local")
+		if err != nil || dbUser.NotifyChannel != "" {
+			t.Fatalf("恢复 inherit (%q) 后数据库 notify_channel 应为 \"\"，实际 %q (err=%v)", resetVal, dbUser.NotifyChannel, err)
+		}
+	}
+}
+
+func TestAPI_ActiveAccountMiddlewareStates(t *testing.T) {
+	env := setupTestServerFull(t, nil, nil)
+	defer env.cleanup()
+	r := env.router
+
+	// 1. 注册活跃账号并获取有效 JWT
+	regBody, _ := json.Marshal(map[string]string{"email": "state_user@test.local", "password": "password123"})
+	w := httptest.NewRecorder()
+	req, _ := http.NewRequest(http.MethodPost, "/api/v1/auth/register", bytes.NewReader(regBody))
+	r.ServeHTTP(w, req)
+	var regResp AuthResponse
+	_ = json.Unmarshal(w.Body.Bytes(), &regResp)
+
+	// 活跃账号放行 (200)
+	w = httptest.NewRecorder()
+	req, _ = http.NewRequest(http.MethodGet, "/api/v1/notes", nil)
+	req.Header.Set("Authorization", "Bearer "+regResp.Token)
+	r.ServeHTTP(w, req)
+	if w.Code != http.StatusOK {
+		t.Fatalf("活跃账号应返回 200，实际 %d", w.Code)
+	}
+
+	// 2. 停用账号拦截 (403 ACCOUNT_DISABLED)
+	if err := env.accountStore.UpdateUserQuotaAndStatus("state_user@test.local", 50, true); err != nil {
+		t.Fatal(err)
+	}
+	w = httptest.NewRecorder()
+	req, _ = http.NewRequest(http.MethodGet, "/api/v1/notes", nil)
+	req.Header.Set("Authorization", "Bearer "+regResp.Token)
+	r.ServeHTTP(w, req)
+	if w.Code != http.StatusForbidden || !strings.Contains(w.Body.String(), "ACCOUNT_DISABLED") {
+		t.Fatalf("停用账号应返回 403 ACCOUNT_DISABLED，实际 %d %s", w.Code, w.Body.String())
+	}
+
+	// 3. 账号不存在/被删除场景：签发一个不存在用户的有效 JWT，应返回 401 USER_NOT_FOUND
+	ghostToken, err := auth.GenerateToken("deleted_ghost@test.local", false, env.cfg.Auth.JWTSecret, 24)
+	if err != nil {
+		t.Fatal(err)
+	}
+	w = httptest.NewRecorder()
+	req, _ = http.NewRequest(http.MethodGet, "/api/v1/notes", nil)
+	req.Header.Set("Authorization", "Bearer "+ghostToken)
+	r.ServeHTTP(w, req)
+	if w.Code != http.StatusUnauthorized || !strings.Contains(w.Body.String(), "USER_NOT_FOUND") {
+		t.Fatalf("不存在账号的合法 JWT 应返回 401 USER_NOT_FOUND，实际 %d %s", w.Code, w.Body.String())
+	}
+
+	// 4. 数据库故障场景：关闭账号库后查询报错，应返回 503 SERVICE_UNAVAILABLE
+	_ = env.accountStore.Close()
+	w = httptest.NewRecorder()
+	req, _ = http.NewRequest(http.MethodGet, "/api/v1/notes", nil)
+	req.Header.Set("Authorization", "Bearer "+regResp.Token)
+	r.ServeHTTP(w, req)
+	if w.Code != http.StatusServiceUnavailable || !strings.Contains(w.Body.String(), "SERVICE_UNAVAILABLE") {
+		t.Fatalf("数据库故障时应返回 503 SERVICE_UNAVAILABLE，实际 %d %s", w.Code, w.Body.String())
+	}
 }

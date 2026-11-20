@@ -1,6 +1,8 @@
 package storage
 
 import (
+	"errors"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"testing"
@@ -169,4 +171,136 @@ reminders: []
 		_, total, err := idx.QueryNotes(NoteFilter{})
 		return err == nil && total == 0
 	}, "删除缺省 id 外部文件后不应残留幽灵索引")
+}
+
+type failingInfoDirEntry struct {
+	name string
+}
+
+func (e failingInfoDirEntry) Name() string               { return e.name }
+func (e failingInfoDirEntry) IsDir() bool                { return false }
+func (e failingInfoDirEntry) Type() fs.FileMode          { return 0 }
+func (e failingInfoDirEntry) Info() (fs.FileInfo, error) { return nil, errors.New("simulated stat I/O error") }
+
+func TestFileWatcher_PreservesSnapshotsAndIndexOnScanErrors(t *testing.T) {
+	tempDir := t.TempDir()
+	loc, _ := time.LoadLocation("Asia/Shanghai")
+
+	mdStore := NewMarkdownStore(tempDir)
+	indexMgr := NewIndexManager(tempDir)
+	defer indexMgr.Close()
+
+	emailA := "scan_a@test.local"
+	emailB := "scan_b@test.local"
+	noteA1, err := mdStore.SaveNoteRaw(emailA, "用户 A 笔记 1", loc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	noteA2, err := mdStore.SaveNoteRaw(emailA, "用户 A 笔记 2", loc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	noteB1, err := mdStore.SaveNoteRaw(emailB, "用户 B 笔记 1", loc)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	idxA, err := indexMgr.GetUserIndex(emailA)
+	if err != nil {
+		t.Fatal(err)
+	}
+	idxB, err := indexMgr.GetUserIndex(emailB)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := idxA.IndexNote(noteA1, loc); err != nil {
+		t.Fatal(err)
+	}
+	if err := idxA.IndexNote(noteA2, loc); err != nil {
+		t.Fatal(err)
+	}
+	if err := idxB.IndexNote(noteB1, loc); err != nil {
+		t.Fatal(err)
+	}
+
+	watcher := NewFileWatcher(tempDir, mdStore, indexMgr, nil, loc, time.Hour)
+	initScan := watcher.scanDisk()
+	if initScan.globalErr != nil || len(initScan.snapshots) != 3 {
+		t.Fatalf("初始扫描失败: globalErr=%v snapshots=%d", initScan.globalErr, len(initScan.snapshots))
+	}
+	watcher.snapshots = initScan.snapshots
+
+	// 1. 全局 ListUserDirs 异常：跳过本轮同步，保留全部快照与索引
+	watcher.listUserDirsFn = func(string) ([]string, error) {
+		return nil, errors.New("simulated users root I/O error")
+	}
+	watcher.syncOnce()
+	if _, totalA, err := idxA.QueryNotes(NoteFilter{}); err != nil || totalA != 2 {
+		t.Fatalf("全局扫描失败时不应删除用户 A 索引，得到 total=%d err=%v", totalA, err)
+	}
+	if _, totalB, err := idxB.QueryNotes(NoteFilter{}); err != nil || totalB != 1 {
+		t.Fatalf("全局扫描失败时不应删除用户 B 索引，得到 total=%d err=%v", totalB, err)
+	}
+	if len(watcher.snapshots) != 3 {
+		t.Fatalf("全局扫描失败时应保留 3 条快照，实际 %d", len(watcher.snapshots))
+	}
+	watcher.listUserDirsFn = nil
+
+	// 2. 单用户 notesDir 读取异常：仅用户 A 跳过删除保留旧快照，用户 B 仍正常同步
+	notesDirA, _ := mdStore.GetUserNotesDir(emailA)
+	watcher.readDirFn = func(dir string) ([]os.DirEntry, error) {
+		if filepath.Clean(dir) == filepath.Clean(notesDirA) {
+			return nil, errors.New("simulated permission denied")
+		}
+		return os.ReadDir(dir)
+	}
+	watcher.syncOnce()
+	if _, totalA, err := idxA.QueryNotes(NoteFilter{}); err != nil || totalA != 2 {
+		t.Fatalf("用户 A 目录扫描失败时不应删除其索引，得到 total=%d err=%v", totalA, err)
+	}
+	if _, existsA1 := watcher.snapshots[emailA+"/"+noteA1.ID]; !existsA1 {
+		t.Fatalf("用户 A 目录扫描失败时应保留快照 %s", noteA1.ID)
+	}
+
+	// 3. 单文件 entry.Info() 异常：跳过该文件删除，保留索引与旧快照，但同目录其他真实删除的文件不受阻塞
+	watcher.readDirFn = func(dir string) ([]os.DirEntry, error) {
+		entries, err := os.ReadDir(dir)
+		if err != nil {
+			return nil, err
+		}
+		if filepath.Clean(dir) == filepath.Clean(notesDirA) {
+			wrapped := make([]os.DirEntry, 0, len(entries))
+			for _, ent := range entries {
+				if ent.Name() == noteA1.ID+".md" {
+					wrapped = append(wrapped, failingInfoDirEntry{name: ent.Name()})
+				} else {
+					wrapped = append(wrapped, ent)
+				}
+			}
+			return wrapped, nil
+		}
+		return entries, nil
+	}
+	// 真实删除 noteA2，同时 noteA1 的 Info() 报错
+	if err := mdStore.DeleteNote(emailA, noteA2.ID); err != nil {
+		t.Fatal(err)
+	}
+	watcher.syncOnce()
+	notesAfter, totalA, err := idxA.QueryNotes(NoteFilter{})
+	if err != nil || totalA != 1 || notesAfter[0].ID != noteA1.ID {
+		t.Fatalf("noteA1 Info() 失败时应保留 noteA1 索引并删除已移除的 noteA2，得到 total=%d notes=%+v err=%v", totalA, notesAfter, err)
+	}
+	if _, existsA1 := watcher.snapshots[emailA+"/"+noteA1.ID]; !existsA1 {
+		t.Fatalf("noteA1 Info() 失败时应保留 noteA1 快照")
+	}
+
+	// 4. 恢复正常读取后，若 noteA1 真实被删除，则正常清理索引
+	watcher.readDirFn = nil
+	if err := mdStore.DeleteNote(emailA, noteA1.ID); err != nil {
+		t.Fatal(err)
+	}
+	watcher.syncOnce()
+	if _, totalA, err := idxA.QueryNotes(NoteFilter{}); err != nil || totalA != 0 {
+		t.Fatalf("恢复后真实删除 noteA1 应清理索引，得到 total=%d err=%v", totalA, err)
+	}
 }

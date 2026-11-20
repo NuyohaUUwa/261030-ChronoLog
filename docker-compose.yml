@@ -23,6 +23,7 @@ services:
       NOTIFICATION_CHANNEL: ${NOTIFICATION_CHANNEL:-bark}
       BARK_SERVER: ${BARK_SERVER:-https://api.day.app}
       NTFY_SERVER: ${NTFY_SERVER:-https://ntfy.sh}
+      ALLOWED_WEBHOOK_HOSTS: ${ALLOWED_WEBHOOK_HOSTS:-}
       APP_BASE_URL: ${APP_BASE_URL:-https://chronolog.uufang.space}
       SMTP_HOST: ${SMTP_HOST:-}
       SMTP_PORT: ${SMTP_PORT:-587}

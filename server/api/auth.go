@@ -9,9 +9,9 @@ import (
 	"fmt"
 	"io"
 	"net/http"
-	"net/url"
 	"regexp"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/gin-gonic/gin"
@@ -28,14 +28,38 @@ type AuthHandler struct {
 	cfg          *config.Config
 	accountStore *storage.AccountStore
 	dispatcher   *scheduler.Dispatcher
+	dispatcherMu sync.RWMutex
+	mdStore      *storage.MarkdownStore
+	indexMgr     *storage.IndexManager
 }
 
-func NewAuthHandler(cfg *config.Config, accountStore *storage.AccountStore, dispatcher *scheduler.Dispatcher) *AuthHandler {
+func NewAuthHandler(
+	cfg *config.Config,
+	accountStore *storage.AccountStore,
+	dispatcher *scheduler.Dispatcher,
+	mdStore *storage.MarkdownStore,
+	indexMgr *storage.IndexManager,
+) *AuthHandler {
 	return &AuthHandler{
 		cfg:          cfg,
 		accountStore: accountStore,
 		dispatcher:   dispatcher,
+		mdStore:      mdStore,
+		indexMgr:     indexMgr,
 	}
+}
+
+// SetDispatcher 替换或注入通知分发器（便于配置热更新与测试注入）
+func (h *AuthHandler) SetDispatcher(d *scheduler.Dispatcher) {
+	h.dispatcherMu.Lock()
+	defer h.dispatcherMu.Unlock()
+	h.dispatcher = d
+}
+
+func (h *AuthHandler) getDispatcher() *scheduler.Dispatcher {
+	h.dispatcherMu.RLock()
+	defer h.dispatcherMu.RUnlock()
+	return h.dispatcher
 }
 
 type AuthRequest struct {
@@ -45,18 +69,34 @@ type AuthRequest struct {
 }
 
 type AuthResponse struct {
-	Token             string `json:"token"`
-	Email             string `json:"email"`
-	IsAdmin           bool   `json:"is_admin"`
-	NtfyTopic         string `json:"ntfy_topic"`
-	NotifyChannel     string `json:"notify_channel"`
-	WebhookURL        string `json:"webhook_url"`
-	NotifyEmail       string `json:"notify_email"`
-	Timezone          string `json:"timezone"`
-	DailyAIQuota      int    `json:"daily_ai_quota"`
-	AICallsToday      int    `json:"ai_calls_today"`
-	AIMode            string `json:"ai_mode,omitempty"`
-	NotificationsMode string `json:"notifications_mode,omitempty"`
+	Token                string `json:"token"`
+	Email                string `json:"email"`
+	IsAdmin              bool   `json:"is_admin"`
+	NtfyTopic            string `json:"ntfy_topic"`
+	NotifyChannel        string `json:"notify_channel"`
+	NotifyChannelMode    string `json:"notify_channel_mode"`
+	DefaultNotifyChannel string `json:"default_notify_channel"`
+	WebhookURL           string `json:"webhook_url"`
+	NotifyEmail          string `json:"notify_email"`
+	Timezone             string `json:"timezone"`
+	DailyAIQuota         int    `json:"daily_ai_quota"`
+	AICallsToday         int    `json:"ai_calls_today"`
+	AIMode               string `json:"ai_mode,omitempty"`
+	NotificationsMode    string `json:"notifications_mode,omitempty"`
+}
+
+func resolveNotifyChannelDisplay(cfg *config.Config, userChannel string) (effective, mode, defaultCh string) {
+	if cfg != nil {
+		defaultCh = strings.ToLower(strings.TrimSpace(cfg.Notifications.Channel))
+	}
+	if defaultCh == "" {
+		defaultCh = storage.DefaultNotifyChannel
+	}
+	custom := strings.ToLower(strings.TrimSpace(userChannel))
+	if custom != "" {
+		return custom, "custom", defaultCh
+	}
+	return defaultCh, "inherit", defaultCh
 }
 
 func generateRandomTopic() string {
@@ -79,19 +119,22 @@ func (h *AuthHandler) userTodayCalls(user *storage.User) int {
 }
 
 func (h *AuthHandler) buildAuthResponse(token string, user *storage.User, isAdmin bool) AuthResponse {
+	effectiveCh, chMode, defaultCh := resolveNotifyChannelDisplay(h.cfg, user.NotifyChannel)
 	return AuthResponse{
-		Token:             token,
-		Email:             user.Email,
-		IsAdmin:           isAdmin,
-		NtfyTopic:         user.NtfyTopic,
-		NotifyChannel:     user.NotifyChannel,
-		WebhookURL:        user.WebhookURL,
-		NotifyEmail:       user.NotifyEmail,
-		Timezone:          user.Timezone,
-		DailyAIQuota:      user.DailyAIQuota,
-		AICallsToday:      h.userTodayCalls(user),
-		AIMode:            h.cfg.AI.Mode,
-		NotificationsMode: h.cfg.Notifications.Mode,
+		Token:                token,
+		Email:                user.Email,
+		IsAdmin:              isAdmin,
+		NtfyTopic:            user.NtfyTopic,
+		NotifyChannel:        effectiveCh,
+		NotifyChannelMode:    chMode,
+		DefaultNotifyChannel: defaultCh,
+		WebhookURL:           user.WebhookURL,
+		NotifyEmail:          user.NotifyEmail,
+		Timezone:             user.Timezone,
+		DailyAIQuota:         user.DailyAIQuota,
+		AICallsToday:         h.userTodayCalls(user),
+		AIMode:               h.cfg.AI.Mode,
+		NotificationsMode:    h.cfg.Notifications.Mode,
 	}
 }
 
@@ -205,32 +248,27 @@ func (h *AuthHandler) GetMe(c *gin.Context) {
 	}
 
 	isAdmin := h.cfg.IsAdmin(user.Email)
+	effectiveCh, chMode, defaultCh := resolveNotifyChannelDisplay(h.cfg, user.NotifyChannel)
 	c.JSON(http.StatusOK, gin.H{
-		"email":              user.Email,
-		"is_admin":           isAdmin,
-		"ntfy_topic":         user.NtfyTopic,
-		"notify_channel":     user.NotifyChannel,
-		"webhook_url":        user.WebhookURL,
-		"notify_email":       user.NotifyEmail,
-		"timezone":           user.Timezone,
-		"daily_ai_quota":     user.DailyAIQuota,
-		"ai_calls_today":     h.userTodayCalls(user),
-		"created_at":         user.CreatedAt,
-		"ai_mode":            h.cfg.AI.Mode,
-		"notifications_mode": h.cfg.Notifications.Mode,
+		"email":                  user.Email,
+		"is_admin":               isAdmin,
+		"ntfy_topic":             user.NtfyTopic,
+		"notify_channel":         effectiveCh,
+		"notify_channel_mode":    chMode,
+		"default_notify_channel": defaultCh,
+		"webhook_url":            user.WebhookURL,
+		"notify_email":           user.NotifyEmail,
+		"timezone":               user.Timezone,
+		"daily_ai_quota":         user.DailyAIQuota,
+		"ai_calls_today":         h.userTodayCalls(user),
+		"created_at":             user.CreatedAt,
+		"ai_mode":                h.cfg.AI.Mode,
+		"notifications_mode":     h.cfg.Notifications.Mode,
 	})
 }
 
 func isValidNotifyChannel(ch string) bool {
 	return ch == "bark" || ch == "ntfy" || ch == "webhook" || ch == "email"
-}
-
-func validateWebhookURL(raw string) error {
-	parsed, err := url.Parse(raw)
-	if err != nil || (parsed.Scheme != "http" && parsed.Scheme != "https") || strings.TrimSpace(parsed.Hostname()) == "" || parsed.User != nil {
-		return errors.New("webhook_url 必须为合法且无内嵌凭据的 http:// 或 https:// 地址")
-	}
-	return nil
 }
 
 // UpdateSettings 更新用户通知渠道、Webhook、通知邮箱与个人时区设置
@@ -260,17 +298,23 @@ func (h *AuthHandler) UpdateSettings(c *gin.Context) {
 
 	channel := existing.NotifyChannel
 	if req.NotifyChannel != nil {
-		channel = strings.ToLower(strings.TrimSpace(*req.NotifyChannel))
-		if !isValidNotifyChannel(channel) {
-			c.JSON(http.StatusBadRequest, gin.H{"error": gin.H{"code": "INVALID_PARAMS", "message": "notify_channel 必须为 bark、ntfy、webhook 或 email"}})
+		rawCh := strings.ToLower(strings.TrimSpace(*req.NotifyChannel))
+		if rawCh == "" || rawCh == "inherit" {
+			channel = ""
+		} else if isValidNotifyChannel(rawCh) {
+			channel = rawCh
+		} else {
+			c.JSON(http.StatusBadRequest, gin.H{"error": gin.H{"code": "INVALID_PARAMS", "message": "notify_channel 必须为 bark、ntfy、webhook、email 或 inherit"}})
 			return
 		}
 	}
 
+	effectiveCh, chMode, defaultCh := resolveNotifyChannelDisplay(h.cfg, channel)
+
 	topic := existing.NtfyTopic
 	if req.NtfyTopic != nil {
 		topic = strings.TrimSpace(*req.NtfyTopic)
-		if topic == "" && (channel == "bark" || channel == "ntfy") {
+		if topic == "" && (effectiveCh == "bark" || effectiveCh == "ntfy") {
 			c.JSON(http.StatusBadRequest, gin.H{"error": gin.H{"code": "INVALID_PARAMS", "message": "ntfy_topic 不能为空"}})
 			return
 		}
@@ -280,7 +324,7 @@ func (h *AuthHandler) UpdateSettings(c *gin.Context) {
 	if req.WebhookURL != nil {
 		webhookURL = strings.TrimSpace(*req.WebhookURL)
 		if webhookURL != "" {
-			if err := validateWebhookURL(webhookURL); err != nil {
+			if err := scheduler.IsWebhookTargetAllowed(webhookURL, h.cfg.Notifications.AllowedWebhookHosts); err != nil {
 				c.JSON(http.StatusBadRequest, gin.H{"error": gin.H{"code": "INVALID_PARAMS", "message": err.Error()}})
 				return
 			}
@@ -297,16 +341,19 @@ func (h *AuthHandler) UpdateSettings(c *gin.Context) {
 	}
 
 	timezone := existing.Timezone
+	var newLoc *time.Location
 	if req.Timezone != nil {
 		timezone = strings.TrimSpace(*req.Timezone)
 		if timezone == "" {
 			c.JSON(http.StatusBadRequest, gin.H{"error": gin.H{"code": "INVALID_PARAMS", "message": "timezone 不能为空"}})
 			return
 		}
-		if _, err := time.LoadLocation(timezone); err != nil {
+		loadedLoc, locErr := time.LoadLocation(timezone)
+		if locErr != nil {
 			c.JSON(http.StatusBadRequest, gin.H{"error": gin.H{"code": "INVALID_PARAMS", "message": "无效的时区标识"}})
 			return
 		}
+		newLoc = loadedLoc
 	}
 
 	if err := h.accountStore.UpdateUserSettings(email, topic, channel, webhookURL, notifyEmail, timezone); err != nil {
@@ -314,13 +361,38 @@ func (h *AuthHandler) UpdateSettings(c *gin.Context) {
 		return
 	}
 
+	// 用户个人时区发生变化时同步刷新索引，确保按日检索与日历/热力图一致
+	if timezone != existing.Timezone && h.mdStore != nil && h.indexMgr != nil {
+		if newLoc == nil {
+			newLoc, _ = time.LoadLocation(timezone)
+		}
+		if newLoc != nil {
+			notes, listErr := h.mdStore.ListAllNotes(email)
+			if listErr != nil {
+				c.JSON(http.StatusInternalServerError, gin.H{"error": gin.H{"code": "SERVER_ERROR", "message": "读取用户笔记刷新索引失败"}})
+				return
+			}
+			idx, idxErr := h.indexMgr.GetUserIndex(email)
+			if idxErr != nil {
+				c.JSON(http.StatusInternalServerError, gin.H{"error": gin.H{"code": "SERVER_ERROR", "message": "获取用户索引失败"}})
+				return
+			}
+			if rebuildErr := idx.RebuildIndex(notes, newLoc); rebuildErr != nil {
+				c.JSON(http.StatusInternalServerError, gin.H{"error": gin.H{"code": "SERVER_ERROR", "message": "按新时区重建索引失败"}})
+				return
+			}
+		}
+	}
+
 	c.JSON(http.StatusOK, gin.H{
-		"message":        "更新成功",
-		"ntfy_topic":     topic,
-		"notify_channel": channel,
-		"webhook_url":    webhookURL,
-		"notify_email":   notifyEmail,
-		"timezone":       timezone,
+		"message":                "更新成功",
+		"ntfy_topic":             topic,
+		"notify_channel":         effectiveCh,
+		"notify_channel_mode":    chMode,
+		"default_notify_channel": defaultCh,
+		"webhook_url":            webhookURL,
+		"notify_email":           notifyEmail,
+		"timezone":               timezone,
 	})
 }
 
@@ -351,17 +423,20 @@ func (h *AuthHandler) TestNotify(c *gin.Context) {
 	// 允许请求体临时覆写未保存参数用于预览测试，否则使用数据库已保存设置
 	testUser := *user
 	if ch := strings.ToLower(strings.TrimSpace(req.NotifyChannel)); ch != "" {
-		if !isValidNotifyChannel(ch) {
-			c.JSON(http.StatusBadRequest, gin.H{"error": gin.H{"code": "INVALID_PARAMS", "message": "notify_channel 必须为 bark、ntfy、webhook 或 email"}})
+		if ch == "inherit" {
+			testUser.NotifyChannel = ""
+		} else if !isValidNotifyChannel(ch) {
+			c.JSON(http.StatusBadRequest, gin.H{"error": gin.H{"code": "INVALID_PARAMS", "message": "notify_channel 必须为 bark、ntfy、webhook、email 或 inherit"}})
 			return
+		} else {
+			testUser.NotifyChannel = ch
 		}
-		testUser.NotifyChannel = ch
 	}
 	if t := strings.TrimSpace(req.NtfyTopic); t != "" {
 		testUser.NtfyTopic = t
 	}
 	if w := strings.TrimSpace(req.WebhookURL); w != "" {
-		if err := validateWebhookURL(w); err != nil {
+		if err := scheduler.IsWebhookTargetAllowed(w, h.cfg.Notifications.AllowedWebhookHosts); err != nil {
 			c.JSON(http.StatusBadRequest, gin.H{"error": gin.H{"code": "INVALID_PARAMS", "message": err.Error()}})
 			return
 		}
@@ -372,6 +447,12 @@ func (h *AuthHandler) TestNotify(c *gin.Context) {
 	}
 
 	channel, target := scheduler.ResolveUserChannelAndTarget(&testUser, h.cfg.Notifications.Channel)
+	if channel == "webhook" && target != "" {
+		if err := scheduler.IsWebhookTargetAllowed(target, h.cfg.Notifications.AllowedWebhookHosts); err != nil {
+			c.JSON(http.StatusBadRequest, gin.H{"error": gin.H{"code": "INVALID_PARAMS", "message": err.Error()}})
+			return
+		}
+	}
 	mode := strings.ToLower(strings.TrimSpace(h.cfg.Notifications.Mode))
 	if mode == "" {
 		mode = "mock"
@@ -400,15 +481,16 @@ func (h *AuthHandler) TestNotify(c *gin.Context) {
 		return
 	}
 
-	if h.dispatcher == nil {
+	dispatcher := h.getDispatcher()
+	if dispatcher == nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": gin.H{"code": "NOTIFY_ERROR", "message": "通知分发器未初始化"}})
 		return
 	}
 
-	if err := h.dispatcher.SendDirect(ctx, channel, target, "ChronoLog 测试通知", "这是一条来自 ChronoLog 的测试推送消息。", baseURL); err != nil {
+	if err := dispatcher.SendDirect(ctx, channel, target, "ChronoLog 测试通知", "这是一条来自 ChronoLog 的测试推送消息。", baseURL); err != nil {
 		msg := err.Error()
 		status := http.StatusBadGateway
-		if strings.Contains(msg, "不能为空") || strings.Contains(msg, "合法") || strings.Contains(msg, "不支持") {
+		if errors.Is(err, scheduler.ErrWebhookTargetBlocked) || strings.Contains(msg, "不能为空") || strings.Contains(msg, "合法") || strings.Contains(msg, "不支持") || strings.Contains(msg, "允许") {
 			status = http.StatusBadRequest
 		}
 		c.JSON(status, gin.H{"error": gin.H{"code": "NOTIFY_FAILED", "message": msg}})
