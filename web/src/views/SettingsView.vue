@@ -134,16 +134,52 @@
 
       <!-- 通知渠道选择器 -->
       <div class="space-y-2">
-        <label class="block text-xs font-medium cl-text-secondary">选择通知渠道</label>
+        <div class="flex items-center justify-between flex-wrap gap-2">
+          <label class="block text-xs font-medium cl-text-secondary">选择通知渠道</label>
+          <span class="text-[11px] cl-text-muted">
+            {{
+              channelSelection === 'inherit'
+                ? `策略：跟随服务端默认 (${defaultChannelLabel})`
+                : `策略：独立指定 (${effectiveChannelLabel})`
+            }}
+          </span>
+        </div>
+
+        <button
+          type="button"
+          @click="channelSelection = 'inherit'"
+          class="w-full px-3.5 py-2.5 rounded-xl text-left border transition-all flex items-center justify-between gap-2"
+          :class="
+            channelSelection === 'inherit'
+              ? 'cl-accent-soft border-brand-500 ring-2 ring-brand-500/15 shadow-sm'
+              : 'cl-subtle cl-border-soft hover:border-brand-400/50'
+          "
+        >
+          <div>
+            <div class="text-xs font-semibold cl-text">
+              🌐 跟随服务端默认（当前: {{ defaultChannelLabel }}）
+            </div>
+            <div class="text-[10px] cl-text-muted mt-0.5">
+              随服务端全局配置自动决定默认推送渠道，不锁定单一渠道
+            </div>
+          </div>
+          <span
+            v-if="channelSelection === 'inherit'"
+            class="shrink-0 text-[10px] font-semibold px-2 py-0.5 rounded-full bg-brand-600 text-white"
+          >
+            使用中
+          </span>
+        </button>
+
         <div class="grid grid-cols-2 sm:grid-cols-4 gap-2">
           <button
             v-for="ch in CHANNEL_OPTIONS"
             :key="ch.id"
             type="button"
-            @click="notifyChannel = ch.id"
+            @click="channelSelection = ch.id"
             class="px-3 py-2.5 rounded-xl text-left border transition-all"
             :class="
-              notifyChannel === ch.id
+              channelSelection === ch.id
                 ? 'cl-accent-soft border-brand-500 ring-2 ring-brand-500/15 shadow-sm'
                 : 'cl-subtle cl-border-soft hover:border-brand-400/50'
             "
@@ -156,7 +192,7 @@
 
       <!-- 动态渠道参数输入 -->
       <div class="space-y-3">
-        <div v-if="notifyChannel === 'bark'">
+        <div v-if="effectiveChannel === 'bark'">
           <label class="block text-xs font-medium cl-text-secondary mb-1">Bark Device Key / 推送标识</label>
           <input
             v-model="ntfyTopic"
@@ -167,7 +203,7 @@
           <p class="text-[11px] cl-text-muted mt-1">支持 iOS Bark 推送，点击通知可直接唤醒应用定位对应笔记</p>
         </div>
 
-        <div v-else-if="notifyChannel === 'ntfy'">
+        <div v-else-if="effectiveChannel === 'ntfy'">
           <label class="block text-xs font-medium cl-text-secondary mb-1">Ntfy 订阅频道 Topic</label>
           <input
             v-model="ntfyTopic"
@@ -178,7 +214,7 @@
           <p class="text-[11px] cl-text-muted mt-1">请在手机或桌面端 Ntfy 客户端订阅此 Topic 名称</p>
         </div>
 
-        <div v-else-if="notifyChannel === 'webhook'">
+        <div v-else-if="effectiveChannel === 'webhook'">
           <label class="block text-xs font-medium cl-text-secondary mb-1">通用 Webhook URL</label>
           <input
             v-model="webhookUrl"
@@ -191,7 +227,7 @@
           </p>
         </div>
 
-        <div v-else-if="notifyChannel === 'email'">
+        <div v-else-if="effectiveChannel === 'email'">
           <label class="block text-xs font-medium cl-text-secondary mb-1">收件邮箱地址</label>
           <input
             v-model="notifyEmail"
@@ -378,6 +414,7 @@ import PromptTester from '../components/PromptTester.vue';
 import AdminUsersPanel from '../components/AdminUsersPanel.vue';
 
 type NotifyChannelId = 'bark' | 'ntfy' | 'webhook' | 'email';
+type ChannelSelection = 'inherit' | NotifyChannelId;
 
 const CHANNEL_OPTIONS: Array<{ id: NotifyChannelId; icon: string; label: string; sub: string }> = [
   { id: 'bark', icon: '📱', label: 'Bark', sub: 'iOS 极速推送' },
@@ -404,11 +441,29 @@ const authStore = useAuthStore();
 const notesStore = useNotesStore();
 const themeStore = useThemeStore();
 
-const notifyChannel = ref<NotifyChannelId>('bark');
+const channelSelection = ref<ChannelSelection>(
+  authStore.notifyChannelMode === 'inherit' ? 'inherit' : normalizeChannel(authStore.notifyChannel)
+);
 const ntfyTopic = ref('');
 const webhookUrl = ref('');
 const notifyEmail = ref('');
 const timezone = ref('Asia/Shanghai');
+
+const defaultChannelId = computed<NotifyChannelId>(() => {
+  return normalizeChannel(authStore.defaultNotifyChannel || authStore.notifyChannel);
+});
+
+const defaultChannelLabel = computed(() => {
+  return CHANNEL_OPTIONS.find((item) => item.id === defaultChannelId.value)?.label || defaultChannelId.value;
+});
+
+const effectiveChannel = computed<NotifyChannelId>(() => {
+  return channelSelection.value === 'inherit' ? defaultChannelId.value : channelSelection.value;
+});
+
+const effectiveChannelLabel = computed(() => {
+  return CHANNEL_OPTIONS.find((item) => item.id === effectiveChannel.value)?.label || effectiveChannel.value;
+});
 
 const savingSettings = ref(false);
 const testingNotify = ref(false);
@@ -464,7 +519,10 @@ onMounted(async () => {
   currentApiBaseUrl.value = resolveApiBaseUrl();
 
   await authStore.fetchMe();
-  notifyChannel.value = normalizeChannel(authStore.notifyChannel);
+  channelSelection.value =
+    authStore.notifyChannelMode === 'inherit'
+      ? 'inherit'
+      : normalizeChannel(authStore.notifyChannel);
   ntfyTopic.value = authStore.ntfyTopic;
   webhookUrl.value = authStore.webhookUrl;
   notifyEmail.value = authStore.notifyEmail;
@@ -561,16 +619,17 @@ async function saveSettings() {
   if (savingSettings.value) return;
   settingsFeedback.value = null;
 
-  const ch = notifyChannel.value;
+  const isInherit = channelSelection.value === 'inherit';
+  const ch = effectiveChannel.value;
   const topic = ntfyTopic.value.trim();
   const webhook = webhookUrl.value.trim();
   const emailVal = notifyEmail.value.trim();
 
-  if ((ch === 'bark' || ch === 'ntfy') && !topic) {
+  if (!isInherit && (ch === 'bark' || ch === 'ntfy') && !topic) {
     settingsFeedback.value = { type: 'err', text: `${ch === 'bark' ? 'Bark Device Key' : 'Ntfy Topic'} 不能为空` };
     return;
   }
-  if (ch === 'webhook' && (!webhook || !/^https?:\/\//i.test(webhook))) {
+  if (((!isInherit && ch === 'webhook') || webhook !== '') && (!webhook || !/^https?:\/\//i.test(webhook))) {
     settingsFeedback.value = { type: 'err', text: 'Webhook URL 必须以 http:// 或 https:// 开头' };
     return;
   }
@@ -578,7 +637,7 @@ async function saveSettings() {
   savingSettings.value = true;
   try {
     const res = await api.updateSettings({
-      notify_channel: ch,
+      notify_channel: isInherit ? 'inherit' : channelSelection.value,
       ntfy_topic: topic || undefined,
       webhook_url: webhook,
       notify_email: emailVal,
@@ -587,10 +646,16 @@ async function saveSettings() {
     authStore.applySettings({
       ntfy_topic: res.data.ntfy_topic,
       notify_channel: res.data.notify_channel,
+      notify_channel_mode: res.data.notify_channel_mode ?? (isInherit ? 'inherit' : 'custom'),
+      default_notify_channel: res.data.default_notify_channel ?? authStore.defaultNotifyChannel,
       webhook_url: res.data.webhook_url,
       notify_email: res.data.notify_email,
       timezone: res.data.timezone,
     });
+    channelSelection.value =
+      authStore.notifyChannelMode === 'inherit'
+        ? 'inherit'
+        : normalizeChannel(authStore.notifyChannel);
     settingsFeedback.value = { type: 'ok', text: '通知渠道与个人时区设置已保存！' };
   } catch (err) {
     settingsFeedback.value = { type: 'err', text: getApiErrorMessage(err, '更新通知设置失败') };
@@ -606,7 +671,7 @@ async function sendTestNotification() {
 
   try {
     const res = await api.testNotify({
-      notify_channel: notifyChannel.value,
+      notify_channel: effectiveChannel.value,
       ntfy_topic: ntfyTopic.value.trim(),
       webhook_url: webhookUrl.value.trim(),
       notify_email: notifyEmail.value.trim(),

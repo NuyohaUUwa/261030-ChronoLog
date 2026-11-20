@@ -5,6 +5,7 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
+    "test": "node scripts/run-tests.mjs",
     "build": "vue-tsc -b && vite build",
     "build:android:debug": "vue-tsc -b && vite build --mode android-debug",
     "build:android:release": "vue-tsc -b && vite build --mode android-release",

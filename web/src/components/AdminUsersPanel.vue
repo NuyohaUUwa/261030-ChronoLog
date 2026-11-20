@@ -67,7 +67,13 @@
             </div>
             <div class="text-[11px] cl-text-muted flex items-center flex-wrap gap-x-3 gap-y-0.5">
               <span>笔记：{{ u.notes_count }} 篇</span>
-              <span>通知渠道：{{ u.notify_channel || 'bark' }}</span>
+              <span>
+                通知渠道：{{
+                  u.notify_channel_mode === 'inherit'
+                    ? `跟随默认 (${u.notify_channel || u.default_notify_channel || 'bark'})`
+                    : (u.notify_channel || 'bark')
+                }}
+              </span>
               <span>
                 今日 AI 用量：
                 <strong class="cl-text">{{ u.ai_calls_today }}</strong> / {{ formatQuotaLabel(u.daily_ai_quota) }}

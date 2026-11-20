@@ -1,12 +1,39 @@
 import { defineStore } from 'pinia';
-import api, { AuthUserPayload } from '../api/client';
+import api, { AuthUserPayload, NotifyChannelMode, resolveApiBaseUrl } from '../api/client';
 import router from '../router';
 import { useNotesStore } from './notes';
 import { useCalendarStore } from './calendar';
 import { useUiStore } from './ui';
 
+function readStorage(key: string): string | null {
+  if (typeof localStorage === 'undefined') return null;
+  try {
+    return localStorage.getItem(key);
+  } catch {
+    return null;
+  }
+}
+
+function writeStorage(key: string, value: string): void {
+  if (typeof localStorage === 'undefined') return;
+  try {
+    localStorage.setItem(key, value);
+  } catch {
+    // ignore storage errors
+  }
+}
+
+function removeStorage(key: string): void {
+  if (typeof localStorage === 'undefined') return;
+  try {
+    localStorage.removeItem(key);
+  } catch {
+    // ignore storage errors
+  }
+}
+
 function parseStoredInt(key: string, fallback: number): number {
-  const raw = localStorage.getItem(key);
+  const raw = readStorage(key);
   if (raw === null || raw === '') return fallback;
   const parsed = Number(raw);
   return Number.isFinite(parsed) ? parsed : fallback;
@@ -14,16 +41,20 @@ function parseStoredInt(key: string, fallback: number): number {
 
 export const useAuthStore = defineStore('auth', {
   state: () => ({
-    token: localStorage.getItem('token') || '',
-    email: localStorage.getItem('user_email') || '',
-    isAdmin: localStorage.getItem('is_admin') === 'true',
-    aiMode: localStorage.getItem('ai_mode') || 'mock',
-    notificationsMode: localStorage.getItem('notifications_mode') || 'mock',
-    ntfyTopic: localStorage.getItem('ntfy_topic') || '',
-    notifyChannel: localStorage.getItem('notify_channel') || 'bark',
-    webhookUrl: localStorage.getItem('webhook_url') || '',
-    notifyEmail: localStorage.getItem('notify_email') || '',
-    timezone: localStorage.getItem('timezone') || 'Asia/Shanghai',
+    token: readStorage('token') || '',
+    email: readStorage('user_email') || '',
+    isAdmin: readStorage('is_admin') === 'true',
+    aiMode: readStorage('ai_mode') || 'mock',
+    notificationsMode: readStorage('notifications_mode') || 'mock',
+    ntfyTopic: readStorage('ntfy_topic') || '',
+    notifyChannel: readStorage('notify_channel') || 'bark',
+    notifyChannelMode: (readStorage('notify_channel_mode') === 'custom'
+      ? 'custom'
+      : 'inherit') as NotifyChannelMode,
+    defaultNotifyChannel: readStorage('default_notify_channel') || '',
+    webhookUrl: readStorage('webhook_url') || '',
+    notifyEmail: readStorage('notify_email') || '',
+    timezone: readStorage('timezone') || 'Asia/Shanghai',
     dailyAiQuota: parseStoredInt('daily_ai_quota', 50),
     aiCallsToday: parseStoredInt('ai_calls_today', 0),
     loading: false,
@@ -55,86 +86,126 @@ export const useAuthStore = defineStore('auth', {
     syncUserFields(data: AuthUserPayload) {
       this.email = data.email;
       this.isAdmin = data.is_admin;
-      localStorage.setItem('user_email', data.email);
-      localStorage.setItem('is_admin', data.is_admin ? 'true' : 'false');
+      writeStorage('user_email', data.email);
+      writeStorage('is_admin', data.is_admin ? 'true' : 'false');
 
       if (data.ntfy_topic !== undefined) {
         this.ntfyTopic = data.ntfy_topic;
-        localStorage.setItem('ntfy_topic', data.ntfy_topic);
+        writeStorage('ntfy_topic', data.ntfy_topic);
+      }
+      if (data.default_notify_channel !== undefined) {
+        this.defaultNotifyChannel = data.default_notify_channel || '';
+        writeStorage('default_notify_channel', this.defaultNotifyChannel);
+      }
+      if (data.notify_channel_mode === 'inherit' || data.notify_channel_mode === 'custom') {
+        this.notifyChannelMode = data.notify_channel_mode;
+        writeStorage('notify_channel_mode', this.notifyChannelMode);
+      } else if (data.notify_channel !== undefined) {
+        this.notifyChannelMode = data.notify_channel ? 'custom' : 'inherit';
+        writeStorage('notify_channel_mode', this.notifyChannelMode);
       }
       if (data.notify_channel !== undefined) {
-        this.notifyChannel = data.notify_channel || 'bark';
-        localStorage.setItem('notify_channel', this.notifyChannel);
+        this.notifyChannel = data.notify_channel || this.defaultNotifyChannel || 'bark';
+        writeStorage('notify_channel', this.notifyChannel);
       }
       if (data.webhook_url !== undefined) {
         this.webhookUrl = data.webhook_url;
-        localStorage.setItem('webhook_url', data.webhook_url);
+        writeStorage('webhook_url', data.webhook_url);
       }
       if (data.notify_email !== undefined) {
         this.notifyEmail = data.notify_email;
-        localStorage.setItem('notify_email', data.notify_email);
+        writeStorage('notify_email', data.notify_email);
       }
       if (data.timezone !== undefined) {
         this.timezone = data.timezone || 'Asia/Shanghai';
-        localStorage.setItem('timezone', this.timezone);
+        writeStorage('timezone', this.timezone);
       }
       if (typeof data.daily_ai_quota === 'number') {
         this.dailyAiQuota = data.daily_ai_quota;
-        localStorage.setItem('daily_ai_quota', String(data.daily_ai_quota));
+        writeStorage('daily_ai_quota', String(data.daily_ai_quota));
       }
       if (typeof data.ai_calls_today === 'number') {
         this.aiCallsToday = data.ai_calls_today;
-        localStorage.setItem('ai_calls_today', String(data.ai_calls_today));
+        writeStorage('ai_calls_today', String(data.ai_calls_today));
       }
       if (data.ai_mode) {
         this.aiMode = data.ai_mode;
-        localStorage.setItem('ai_mode', data.ai_mode);
+        writeStorage('ai_mode', data.ai_mode);
       }
       if (data.notifications_mode) {
         this.notificationsMode = data.notifications_mode;
-        localStorage.setItem('notifications_mode', data.notifications_mode);
+        writeStorage('notifications_mode', data.notifications_mode);
       }
     },
     setAuthData(data: AuthUserPayload & { token: string }) {
+      const notesStore = useNotesStore();
       if (this.email && this.email.toLowerCase() !== data.email.toLowerCase()) {
-        useNotesStore().resetState();
+        notesStore.resetState();
         useCalendarStore().resetState();
         useUiStore().resetState();
+      } else {
+        notesStore.abortAndBindSession();
       }
       this.token = data.token;
-      localStorage.setItem('token', data.token);
+      writeStorage('token', data.token);
       this.syncUserFields(data);
-      useNotesStore().loadOutbox();
+      notesStore.loadOutbox();
     },
     applySettings(data: {
       ntfy_topic: string;
       notify_channel: string;
+      notify_channel_mode?: NotifyChannelMode;
+      default_notify_channel?: string;
       webhook_url: string;
       notify_email: string;
       timezone: string;
     }) {
       this.ntfyTopic = data.ntfy_topic;
-      this.notifyChannel = data.notify_channel || 'bark';
+      if (data.default_notify_channel !== undefined) {
+        this.defaultNotifyChannel = data.default_notify_channel || '';
+        writeStorage('default_notify_channel', this.defaultNotifyChannel);
+      }
+      if (data.notify_channel_mode === 'inherit' || data.notify_channel_mode === 'custom') {
+        this.notifyChannelMode = data.notify_channel_mode;
+      } else {
+        this.notifyChannelMode =
+          data.notify_channel && data.notify_channel !== 'inherit' ? 'custom' : 'inherit';
+      }
+      this.notifyChannel =
+        (data.notify_channel && data.notify_channel !== 'inherit' ? data.notify_channel : '') ||
+        this.defaultNotifyChannel ||
+        'bark';
       this.webhookUrl = data.webhook_url || '';
       this.notifyEmail = data.notify_email || '';
       this.timezone = data.timezone || 'Asia/Shanghai';
-      localStorage.setItem('ntfy_topic', this.ntfyTopic);
-      localStorage.setItem('notify_channel', this.notifyChannel);
-      localStorage.setItem('webhook_url', this.webhookUrl);
-      localStorage.setItem('notify_email', this.notifyEmail);
-      localStorage.setItem('timezone', this.timezone);
+      writeStorage('ntfy_topic', this.ntfyTopic);
+      writeStorage('notify_channel', this.notifyChannel);
+      writeStorage('notify_channel_mode', this.notifyChannelMode);
+      writeStorage('webhook_url', this.webhookUrl);
+      writeStorage('notify_email', this.notifyEmail);
+      writeStorage('timezone', this.timezone);
     },
     async fetchMe() {
       if (!this.token) return;
+      const expectedToken = this.token;
+      const expectedEmail = this.email;
+      const expectedServer = resolveApiBaseUrl();
       try {
         const res = await api.getMe();
+        if (
+          this.token !== expectedToken ||
+          (expectedEmail && this.email.toLowerCase() !== expectedEmail.toLowerCase()) ||
+          resolveApiBaseUrl() !== expectedServer
+        ) {
+          return;
+        }
         this.syncUserFields(res.data);
       } catch (e) {
         console.error('获取个人信息失败', e);
       }
     },
     clearLocalAuth() {
-      // 仅清理当前会话凭证与内存状态，保留按账号隔离的本地离线缓存与未发草稿箱
+      // 仅清理当前会话凭证与内存状态，保留按服务端+账号隔离的本地离线缓存与未发草稿箱
       this.token = '';
       this.email = '';
       this.isAdmin = false;
@@ -142,23 +213,27 @@ export const useAuthStore = defineStore('auth', {
       this.notificationsMode = 'mock';
       this.ntfyTopic = '';
       this.notifyChannel = 'bark';
+      this.notifyChannelMode = 'inherit';
+      this.defaultNotifyChannel = '';
       this.webhookUrl = '';
       this.notifyEmail = '';
       this.timezone = 'Asia/Shanghai';
       this.dailyAiQuota = 50;
       this.aiCallsToday = 0;
-      localStorage.removeItem('token');
-      localStorage.removeItem('user_email');
-      localStorage.removeItem('is_admin');
-      localStorage.removeItem('ai_mode');
-      localStorage.removeItem('notifications_mode');
-      localStorage.removeItem('ntfy_topic');
-      localStorage.removeItem('notify_channel');
-      localStorage.removeItem('webhook_url');
-      localStorage.removeItem('notify_email');
-      localStorage.removeItem('timezone');
-      localStorage.removeItem('daily_ai_quota');
-      localStorage.removeItem('ai_calls_today');
+      removeStorage('token');
+      removeStorage('user_email');
+      removeStorage('is_admin');
+      removeStorage('ai_mode');
+      removeStorage('notifications_mode');
+      removeStorage('ntfy_topic');
+      removeStorage('notify_channel');
+      removeStorage('notify_channel_mode');
+      removeStorage('default_notify_channel');
+      removeStorage('webhook_url');
+      removeStorage('notify_email');
+      removeStorage('timezone');
+      removeStorage('daily_ai_quota');
+      removeStorage('ai_calls_today');
       useNotesStore().resetState();
       useCalendarStore().resetState();
       useUiStore().resetState();

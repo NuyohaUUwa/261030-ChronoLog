@@ -4,6 +4,8 @@ import api, {
   getApiErrorMessage,
   isNetworkError,
   Note,
+  Reminder,
+  resolveApiBaseUrl,
   UpdateNotePayload,
 } from '../api/client';
 import { useCalendarStore } from './calendar';
@@ -13,9 +15,45 @@ import {
   loadOfflineCache,
   loadOutboxDrafts,
   OutboxDraft,
+  patchNoteInOfflineCache,
+  removeNoteFromOfflineCache,
   removeOutboxDraftById,
   updateOfflineCache,
 } from '../utils/offlineCache';
+
+interface SessionSnapshot {
+  sessionNonce: number;
+  ownerEmail: string;
+  ownerToken: string;
+  ownerServer: string;
+}
+
+function captureSession(sessionNonce: number): SessionSnapshot {
+  const authStore = useAuthStore();
+  return {
+    sessionNonce,
+    ownerEmail: (authStore.email || '').trim(),
+    ownerToken: authStore.token || '',
+    ownerServer: resolveApiBaseUrl(),
+  };
+}
+
+function isSessionMatch(currentNonce: number, ctx: SessionSnapshot): boolean {
+  const authStore = useAuthStore();
+  return (
+    currentNonce === ctx.sessionNonce &&
+    authStore.token === ctx.ownerToken &&
+    (authStore.email || '').trim().toLowerCase() === ctx.ownerEmail.toLowerCase() &&
+    resolveApiBaseUrl() === ctx.ownerServer
+  );
+}
+
+function clearPollingTimers(pollingMap: Record<string, number>): void {
+  for (const noteId of Object.keys(pollingMap)) {
+    clearInterval(pollingMap[noteId]);
+    delete pollingMap[noteId];
+  }
+}
 
 export const useNotesStore = defineStore('notes', {
   state: () => ({
@@ -30,6 +68,8 @@ export const useNotesStore = defineStore('notes', {
     errorMessage: '',
     lastFailedMore: false,
     requestId: 0,
+    sessionNonce: 0,
+    syncBatchId: 0,
     selectedNote: null as Note | null,
     pollingMap: {} as Record<string, number>,
     offlineMode: false,
@@ -40,23 +80,43 @@ export const useNotesStore = defineStore('notes', {
     outboxSyncNotice: '',
   }),
   actions: {
+    abortAndBindSession(): number {
+      clearPollingTimers(this.pollingMap);
+      this.requestId++;
+      this.syncBatchId++;
+      this.syncingOutbox = false;
+      this.sessionNonce++;
+      return this.sessionNonce;
+    },
+
     loadOutbox() {
       const email = useAuthStore().email;
-      this.outboxDrafts = email ? loadOutboxDrafts(email) : [];
+      const serverUrl = resolveApiBaseUrl();
+      this.outboxDrafts = email ? loadOutboxDrafts(email, serverUrl) : [];
     },
 
     saveToOutbox(input: { rawContent: string; mood?: string; unlockAt?: string }): OutboxDraft | null {
       const email = useAuthStore().email;
-      const saved = enqueueOutboxDraft(email, input);
+      const serverUrl = resolveApiBaseUrl();
+      const saved = enqueueOutboxDraft(email, input, serverUrl);
       this.loadOutbox();
-      this.outboxSyncError = '';
       this.outboxSyncNotice = '';
+      if (!saved) {
+        this.outboxSyncError = '本地存储空间不足或不可用，离线草稿保存失败';
+        return null;
+      }
+      this.outboxSyncError = '';
       return saved;
     },
 
     deleteOutboxDraft(localId: string) {
       const email = useAuthStore().email;
-      this.outboxDrafts = removeOutboxDraftById(email, localId);
+      const serverUrl = resolveApiBaseUrl();
+      this.outboxDrafts = removeOutboxDraftById(email, localId, serverUrl);
+      if (this.outboxDrafts.some((d) => d.localId === localId)) {
+        this.outboxSyncError = '本地存储不可用，删除离线草稿失败';
+        return;
+      }
       if (this.outboxDrafts.length === 0) {
         this.outboxSyncError = '';
       }
@@ -67,8 +127,68 @@ export const useNotesStore = defineStore('notes', {
       this.outboxSyncNotice = '';
     },
 
+    applyCreatedNoteResponse(
+      rawContent: string,
+      options: CreateNoteOptions | undefined,
+      resData: { id: string; status: string; deduplicated?: boolean },
+      ctx: SessionSnapshot
+    ) {
+      const newId = resData.id;
+      const status: Note['processing_status'] =
+        resData.status === 'ready' || resData.status === 'failed' || resData.status === 'processing'
+          ? resData.status
+          : 'processing';
+
+      this.offlineMode = false;
+      this.offlineCachedAt = '';
+      this.errorMessage = '';
+
+      const existingIdx = this.notes.findIndex((n) => n.id === newId);
+      if (existingIdx !== -1) {
+        this.notes[existingIdx] = {
+          ...this.notes[existingIdx],
+          processing_status: status,
+        };
+        patchNoteInOfflineCache(ctx.ownerEmail, this.notes[existingIdx], ctx.ownerServer);
+      } else {
+        const nowIso = new Date().toISOString();
+        const optimisticNote: Note = {
+          id: newId,
+          created_at: nowIso,
+          updated_at: nowIso,
+          raw_content: rawContent,
+          processing_status: status,
+          tags: [],
+          reminders: [],
+          polished_content: '',
+          unlock_at: options?.unlock_at || undefined,
+          mood: options?.mood || undefined,
+        };
+        this.notes.unshift(optimisticNote);
+        if (!resData.deduplicated) {
+          this.total++;
+        }
+      }
+
+      if (status === 'processing') {
+        this.startPollingNote(newId);
+      } else if (resData.deduplicated && existingIdx === -1) {
+        void this.refreshNote(newId);
+      }
+
+      const calendarStore = useCalendarStore();
+      calendarStore.fetchSummary();
+      calendarStore.fetchHeatmap();
+      calendarStore.fetchInsights();
+    },
+
     async syncOutboxDrafts() {
-      if (this.syncingOutbox || this.outboxDrafts.length === 0) return;
+      const ctx = captureSession(this.sessionNonce);
+      if (this.syncingOutbox || this.outboxDrafts.length === 0 || !ctx.ownerEmail || !ctx.ownerToken) {
+        return;
+      }
+
+      const batchId = ++this.syncBatchId;
       this.syncingOutbox = true;
       this.outboxSyncError = '';
       this.outboxSyncNotice = '';
@@ -79,17 +199,44 @@ export const useNotesStore = defineStore('notes', {
 
       try {
         for (const draft of queue) {
+          if (!isSessionMatch(this.sessionNonce, ctx)) {
+            break;
+          }
+
           try {
-            await this.createNote(draft.rawContent, {
+            const noteOptions: CreateNoteOptions = {
               mood: draft.mood || undefined,
               unlock_at: draft.unlockAt || undefined,
+              client_request_id: draft.localId,
+            };
+            const res = await api.createNote(draft.rawContent, noteOptions, {
+              baseURL: ctx.ownerServer,
+              headers: { Authorization: `Bearer ${ctx.ownerToken}` },
             });
-            this.deleteOutboxDraft(draft.localId);
+
+            if (!isSessionMatch(this.sessionNonce, ctx)) {
+              // 会话/账号/服务端已切换：仅按原所有者和原服务端移除已落盘草稿，绝不污染当前会话状态
+              removeOutboxDraftById(ctx.ownerEmail, draft.localId, ctx.ownerServer);
+              break;
+            }
+
+            this.outboxDrafts = removeOutboxDraftById(ctx.ownerEmail, draft.localId, ctx.ownerServer);
+            if (this.outboxDrafts.length === 0) {
+              this.outboxSyncError = '';
+            }
+            this.applyCreatedNoteResponse(draft.rawContent, noteOptions, res.data, ctx);
             syncedCount++;
           } catch (err: unknown) {
+            if (!isSessionMatch(this.sessionNonce, ctx)) {
+              break;
+            }
             this.outboxSyncError = getApiErrorMessage(err, '同步离线草稿失败，请检查网络连接');
             break;
           }
+        }
+
+        if (!isSessionMatch(this.sessionNonce, ctx)) {
+          return;
         }
 
         if (syncedCount > 0) {
@@ -98,6 +245,9 @@ export const useNotesStore = defineStore('notes', {
           this.errorMessage = '';
           if (!this.selectedDate && !this.selectedTag && !this.searchKeyword) {
             await this.fetchNotes(true);
+            if (!isSessionMatch(this.sessionNonce, ctx)) {
+              return;
+            }
           }
           if (this.outboxDrafts.length === 0) {
             this.outboxSyncNotice = `已将 ${syncedCount} 条离线草稿全部同步上云`;
@@ -106,12 +256,15 @@ export const useNotesStore = defineStore('notes', {
           }
         }
       } finally {
-        this.syncingOutbox = false;
+        if (this.syncBatchId === batchId) {
+          this.syncingOutbox = false;
+        }
       }
     },
 
     async fetchNotes(resetPage = true) {
       const requestId = ++this.requestId;
+      const ctx = captureSession(this.sessionNonce);
       this.lastFailedMore = false;
       if (resetPage) {
         this.page = 1;
@@ -123,7 +276,6 @@ export const useNotesStore = defineStore('notes', {
       this.offlineCachedAt = '';
       this.loading = true;
       this.errorMessage = '';
-      const email = useAuthStore().email;
       this.loadOutbox();
 
       try {
@@ -134,17 +286,21 @@ export const useNotesStore = defineStore('notes', {
           page: this.page,
           limit: this.limit,
         });
-        if (requestId !== this.requestId) return;
+        if (requestId !== this.requestId || !isSessionMatch(this.sessionNonce, ctx)) return;
         this.notes = res.data.items || [];
         this.total = res.data.total || 0;
         this.offlineMode = false;
         this.offlineCachedAt = '';
 
         if (isUnfilteredFirstPage) {
-          updateOfflineCache(email, {
-            notes: this.notes,
-            notesTotal: this.total,
-          });
+          updateOfflineCache(
+            ctx.ownerEmail,
+            {
+              notes: this.notes,
+              notesTotal: this.total,
+            },
+            ctx.ownerServer
+          );
         }
 
         for (const note of this.notes) {
@@ -153,12 +309,12 @@ export const useNotesStore = defineStore('notes', {
           }
         }
       } catch (err: unknown) {
-        if (requestId !== this.requestId) return;
+        if (requestId !== this.requestId || !isSessionMatch(this.sessionNonce, ctx)) return;
         console.error('获取笔记列表失败:', err);
         this.errorMessage = getApiErrorMessage(err, '加载笔记列表失败，请检查网络或后端服务');
 
         if (isUnfilteredFirstPage && isNetworkError(err)) {
-          const cached = loadOfflineCache(email);
+          const cached = loadOfflineCache(ctx.ownerEmail, ctx.ownerServer);
           if (cached && Array.isArray(cached.notes)) {
             this.notes = cached.notes;
             this.total = typeof cached.notesTotal === 'number' ? cached.notesTotal : cached.notes.length;
@@ -171,7 +327,9 @@ export const useNotesStore = defineStore('notes', {
           this.total = 0;
         }
       } finally {
-        if (requestId === this.requestId) this.loading = false;
+        if (requestId === this.requestId && isSessionMatch(this.sessionNonce, ctx)) {
+          this.loading = false;
+        }
       }
     },
 
@@ -179,10 +337,10 @@ export const useNotesStore = defineStore('notes', {
       if (this.loading || this.notes.length >= this.total) return;
       const targetPage = this.page + 1;
       const requestId = ++this.requestId;
+      const ctx = captureSession(this.sessionNonce);
       this.errorMessage = '';
       this.lastFailedMore = false;
       this.loading = true;
-      const email = useAuthStore().email;
       try {
         const res = await api.listNotes({
           date: this.selectedDate || undefined,
@@ -191,7 +349,7 @@ export const useNotesStore = defineStore('notes', {
           page: targetPage,
           limit: this.limit,
         });
-        if (requestId !== this.requestId) return;
+        if (requestId !== this.requestId || !isSessionMatch(this.sessionNonce, ctx)) return;
         const items = res.data.items || [];
         const ids = new Set(this.notes.map((n) => n.id));
         const newItems = items.filter((n) => !ids.has(n.id));
@@ -207,18 +365,24 @@ export const useNotesStore = defineStore('notes', {
         this.offlineCachedAt = '';
 
         if (!this.selectedDate && !this.selectedTag && !this.searchKeyword) {
-          updateOfflineCache(email, {
-            notes: this.notes,
-            notesTotal: this.total,
-          });
+          updateOfflineCache(
+            ctx.ownerEmail,
+            {
+              notes: this.notes,
+              notesTotal: this.total,
+            },
+            ctx.ownerServer
+          );
         }
       } catch (err: unknown) {
-        if (requestId !== this.requestId) return;
+        if (requestId !== this.requestId || !isSessionMatch(this.sessionNonce, ctx)) return;
         this.lastFailedMore = true;
         console.error('加载更多失败:', err);
         this.errorMessage = getApiErrorMessage(err, '加载更多笔记失败');
       } finally {
-        if (requestId === this.requestId) this.loading = false;
+        if (requestId === this.requestId && isSessionMatch(this.sessionNonce, ctx)) {
+          this.loading = false;
+        }
       }
     },
 
@@ -227,51 +391,42 @@ export const useNotesStore = defineStore('notes', {
     },
 
     async createNote(rawContent: string, options?: CreateNoteOptions) {
-      const res = await api.createNote(rawContent, options);
-      const newId = res.data.id;
-      const nowIso = new Date().toISOString();
-      const optimisticNote: Note = {
-        id: newId,
-        created_at: nowIso,
-        updated_at: nowIso,
-        raw_content: rawContent,
-        processing_status: 'processing',
-        tags: [],
-        reminders: [],
-        polished_content: '',
-        unlock_at: options?.unlock_at || undefined,
-        mood: options?.mood || undefined,
-      };
-      this.offlineMode = false;
-      this.offlineCachedAt = '';
-      this.errorMessage = '';
-      this.notes.unshift(optimisticNote);
-      this.total++;
-      this.startPollingNote(newId);
-
-      const calendarStore = useCalendarStore();
-      calendarStore.fetchSummary();
-      calendarStore.fetchHeatmap();
-      calendarStore.fetchInsights();
-
+      const ctx = captureSession(this.sessionNonce);
+      const requestOverride = ctx.ownerToken
+        ? {
+            baseURL: ctx.ownerServer,
+            headers: { Authorization: `Bearer ${ctx.ownerToken}` },
+          }
+        : undefined;
+      const res = await api.createNote(rawContent, options, requestOverride);
+      if (!isSessionMatch(this.sessionNonce, ctx)) {
+        return res.data;
+      }
+      this.applyCreatedNoteResponse(rawContent, options, res.data, ctx);
       return res.data;
     },
 
     startPollingNote(noteId: string) {
       if (this.pollingMap[noteId]) return;
 
+      const ctx = captureSession(this.sessionNonce);
       let count = 0;
       const maxCount = 20;
       let inFlight = false;
       let timer = 0;
 
       const pollOnce = async () => {
-        if (inFlight || this.pollingMap[noteId] !== timer) return;
+        if (inFlight || this.pollingMap[noteId] !== timer || !isSessionMatch(this.sessionNonce, ctx)) {
+          if (!isSessionMatch(this.sessionNonce, ctx)) {
+            this.stopPollingNote(noteId);
+          }
+          return;
+        }
         inFlight = true;
         count++;
         try {
           const res = await api.getNote(noteId);
-          if (this.pollingMap[noteId] !== timer) return;
+          if (this.pollingMap[noteId] !== timer || !isSessionMatch(this.sessionNonce, ctx)) return;
           const updated = res.data;
           const idx = this.notes.findIndex((n) => n.id === noteId);
           if (idx !== -1) {
@@ -280,6 +435,7 @@ export const useNotesStore = defineStore('notes', {
           if (this.selectedNote?.id === noteId) {
             this.selectedNote = updated;
           }
+          patchNoteInOfflineCache(ctx.ownerEmail, updated, ctx.ownerServer);
 
           if (updated.processing_status !== 'processing' || count >= maxCount) {
             this.stopPollingNote(noteId);
@@ -287,10 +443,14 @@ export const useNotesStore = defineStore('notes', {
             calendarStore.refreshAllLinkedStats();
             useAuthStore().fetchMe();
             if (!this.selectedDate && !this.selectedTag && !this.searchKeyword) {
-              updateOfflineCache(useAuthStore().email, {
-                notes: this.notes,
-                notesTotal: this.total,
-              });
+              updateOfflineCache(
+                ctx.ownerEmail,
+                {
+                  notes: this.notes,
+                  notesTotal: this.total,
+                },
+                ctx.ownerServer
+              );
             }
           }
         } catch {
@@ -302,17 +462,24 @@ export const useNotesStore = defineStore('notes', {
         }
       };
 
-      timer = window.setInterval(() => {
-        void pollOnce();
-      }, 1500);
+      const timerHost = typeof window !== 'undefined' ? window : globalThis;
+      timer = Number(
+        timerHost.setInterval(() => {
+          void pollOnce();
+        }, 1500)
+      );
 
       this.pollingMap[noteId] = timer;
       void pollOnce();
     },
 
     async refreshNote(noteId: string) {
+      const ctx = captureSession(this.sessionNonce);
       const res = await api.getNote(noteId);
       const latest = res.data;
+      if (!isSessionMatch(this.sessionNonce, ctx)) {
+        return latest;
+      }
       const idx = this.notes.findIndex((n) => n.id === noteId);
       if (idx !== -1) {
         this.notes[idx] = latest;
@@ -320,6 +487,7 @@ export const useNotesStore = defineStore('notes', {
       if (this.selectedNote?.id === noteId) {
         this.selectedNote = latest;
       }
+      patchNoteInOfflineCache(ctx.ownerEmail, latest, ctx.ownerServer);
       return latest;
     },
 
@@ -331,11 +499,10 @@ export const useNotesStore = defineStore('notes', {
     },
 
     resetState() {
-      for (const noteId of Object.keys(this.pollingMap)) {
-        clearInterval(this.pollingMap[noteId]);
-        delete this.pollingMap[noteId];
-      }
+      clearPollingTimers(this.pollingMap);
       this.requestId++;
+      this.syncBatchId++;
+      this.sessionNonce++;
       this.notes = [];
       this.total = 0;
       this.page = 1;
@@ -355,90 +522,117 @@ export const useNotesStore = defineStore('notes', {
     },
 
     async deleteNote(id: string) {
+      const ctx = captureSession(this.sessionNonce);
       await api.deleteNote(id);
+      if (!isSessionMatch(this.sessionNonce, ctx)) return;
       this.notes = this.notes.filter((n) => n.id !== id);
       this.total = Math.max(0, this.total - 1);
       if (this.selectedNote?.id === id) {
         this.selectedNote = null;
       }
       this.stopPollingNote(id);
+      removeNoteFromOfflineCache(ctx.ownerEmail, id, ctx.ownerServer);
 
       useCalendarStore().refreshAllLinkedStats();
     },
 
     async retryNote(id: string) {
+      const ctx = captureSession(this.sessionNonce);
       await api.retryNote(id);
+      if (!isSessionMatch(this.sessionNonce, ctx)) return;
+      let noteForCache: Note | null = null;
       const idx = this.notes.findIndex((n) => n.id === id);
       if (idx !== -1) {
         this.notes[idx].processing_status = 'processing';
         this.notes[idx].failure_reason = '';
+        noteForCache = this.notes[idx];
+      }
+      if (this.selectedNote?.id === id) {
+        this.selectedNote.processing_status = 'processing';
+        this.selectedNote.failure_reason = '';
+        noteForCache = noteForCache || this.selectedNote;
+      }
+      if (noteForCache) {
+        patchNoteInOfflineCache(ctx.ownerEmail, noteForCache, ctx.ownerServer);
       }
       this.startPollingNote(id);
     },
 
-    async completeReminder(noteId: string, remId: string) {
-      const res = await api.completeReminder(noteId, remId);
-      const note = this.notes.find((n) => n.id === noteId);
-      if (note) {
-        if (res.data?.updated_at) {
-          note.updated_at = res.data.updated_at;
+    applyReminderResult(
+      noteId: string,
+      remId: string,
+      fallbackStatus: Reminder['status'],
+      data: { updated_at?: string; reminders?: Reminder[] } | undefined,
+      ctx: SessionSnapshot
+    ) {
+      const applyToNote = (target: Note) => {
+        if (data?.updated_at) {
+          target.updated_at = data.updated_at;
         }
-        if (res.data?.reminders) {
-          note.reminders = res.data.reminders;
+        if (data?.reminders) {
+          target.reminders = data.reminders;
         } else {
-          const rem = note.reminders.find((r) => r.id === remId);
-          if (rem) rem.status = 'completed';
+          const rem = target.reminders.find((r) => r.id === remId);
+          if (rem) rem.status = fallbackStatus;
+        }
+      };
+
+      const noteInList = this.notes.find((n) => n.id === noteId);
+      if (noteInList) {
+        applyToNote(noteInList);
+      }
+      if (this.selectedNote?.id === noteId && this.selectedNote !== noteInList) {
+        applyToNote(this.selectedNote);
+      }
+
+      let noteForCache: Note | undefined = noteInList || (this.selectedNote?.id === noteId ? this.selectedNote : undefined);
+      if (!noteForCache) {
+        const cachedNote = loadOfflineCache(ctx.ownerEmail, ctx.ownerServer)?.notes?.find(
+          (n) => n.id === noteId
+        );
+        if (cachedNote) {
+          noteForCache = { ...cachedNote, reminders: [...(cachedNote.reminders || [])] };
+          applyToNote(noteForCache);
         }
       }
+      if (noteForCache) {
+        patchNoteInOfflineCache(ctx.ownerEmail, noteForCache, ctx.ownerServer);
+      }
+
       const calendarStore = useCalendarStore();
       calendarStore.fetchSummary();
       calendarStore.fetchHeatmap();
       calendarStore.fetchInsights();
+    },
+
+    async completeReminder(noteId: string, remId: string) {
+      const ctx = captureSession(this.sessionNonce);
+      const res = await api.completeReminder(noteId, remId);
+      if (!isSessionMatch(this.sessionNonce, ctx)) return;
+      this.applyReminderResult(noteId, remId, 'completed', res.data, ctx);
     },
 
     async cancelReminder(noteId: string, remId: string) {
+      const ctx = captureSession(this.sessionNonce);
       const res = await api.cancelReminder(noteId, remId);
-      const note = this.notes.find((n) => n.id === noteId);
-      if (note) {
-        if (res.data?.updated_at) {
-          note.updated_at = res.data.updated_at;
-        }
-        if (res.data?.reminders) {
-          note.reminders = res.data.reminders;
-        } else {
-          const rem = note.reminders.find((r) => r.id === remId);
-          if (rem) rem.status = 'cancelled';
-        }
-      }
-      const calendarStore = useCalendarStore();
-      calendarStore.fetchSummary();
-      calendarStore.fetchHeatmap();
-      calendarStore.fetchInsights();
+      if (!isSessionMatch(this.sessionNonce, ctx)) return;
+      this.applyReminderResult(noteId, remId, 'cancelled', res.data, ctx);
     },
 
     async reopenReminder(noteId: string, remId: string) {
+      const ctx = captureSession(this.sessionNonce);
       const res = await api.reopenReminder(noteId, remId);
-      const note = this.notes.find((n) => n.id === noteId);
-      if (note) {
-        if (res.data?.updated_at) {
-          note.updated_at = res.data.updated_at;
-        }
-        if (res.data?.reminders) {
-          note.reminders = res.data.reminders;
-        } else {
-          const rem = note.reminders.find((r) => r.id === remId);
-          if (rem) rem.status = 'pending';
-        }
-      }
-      const calendarStore = useCalendarStore();
-      calendarStore.fetchSummary();
-      calendarStore.fetchHeatmap();
-      calendarStore.fetchInsights();
+      if (!isSessionMatch(this.sessionNonce, ctx)) return;
+      this.applyReminderResult(noteId, remId, 'pending', res.data, ctx);
     },
 
     async updateNote(id: string, payload: UpdateNotePayload) {
+      const ctx = captureSession(this.sessionNonce);
       const res = await api.updateNote(id, payload);
       const updated = res.data;
+      if (!isSessionMatch(this.sessionNonce, ctx)) {
+        return updated;
+      }
       const idx = this.notes.findIndex((n) => n.id === id);
       if (idx !== -1) {
         this.notes[idx] = updated;
@@ -446,6 +640,7 @@ export const useNotesStore = defineStore('notes', {
       if (this.selectedNote?.id === id) {
         this.selectedNote = updated;
       }
+      patchNoteInOfflineCache(ctx.ownerEmail, updated, ctx.ownerServer);
       useCalendarStore().refreshAllLinkedStats();
       return updated;
     },

@@ -71,6 +71,59 @@
       </div>
     </section>
 
+    <!-- 旧版本地未分域数据迁移确认卡片 -->
+    <section
+      v-if="legacyMigrationInfo?.hasAny"
+      class="cl-card rounded-2xl p-4 sm:p-5 border-sky-500/40 bg-sky-500/10 space-y-3"
+    >
+      <div class="space-y-1">
+        <h3 class="text-sm font-bold cl-text">
+          检测到旧版本地离线数据/待发草稿（{{ legacyMigrationInfo.outboxCount }} 条草稿）
+        </h3>
+        <p class="text-xs cl-text-secondary leading-relaxed">
+          是否确认归属当前服务端
+          <span class="font-mono font-semibold cl-text break-all">{{ currentServerUrl || '当前实例' }}</span>
+          并迁移？<span v-if="legacyMigrationInfo.hasCache || legacyMigrationInfo.hasComposerDraft">（同时包含{{ legacyMigrationInfo.hasCache ? '离线列表缓存' : '' }}{{ legacyMigrationInfo.hasCache && legacyMigrationInfo.hasComposerDraft ? '与' : '' }}{{ legacyMigrationInfo.hasComposerDraft ? '未提交编辑草稿' : '' }}）</span>若这些数据来自其他服务端实例，请勿迁移至当前服务端，或直接丢弃旧数据。
+        </p>
+      </div>
+      <div
+        v-if="migrationError"
+        class="px-3 py-2 rounded-xl bg-red-500/10 border border-red-500/30 text-xs text-red-600 dark:text-red-300"
+      >
+        {{ migrationError }}
+      </div>
+      <div class="flex items-center flex-wrap gap-2">
+        <button
+          type="button"
+          @click="confirmAdoptLegacyData"
+          class="px-3.5 py-1.5 rounded-xl text-xs font-semibold bg-brand-600 hover:bg-brand-700 text-white shadow-sm transition-colors"
+        >
+          确认归属当前服务端
+        </button>
+        <button
+          type="button"
+          @click="confirmDiscardLegacyData"
+          class="px-3.5 py-1.5 rounded-xl text-xs font-medium cl-card-solid cl-text-secondary border cl-border hover:border-red-400 hover:text-red-600 dark:hover:text-red-300 transition-colors"
+        >
+          丢弃旧数据
+        </button>
+      </div>
+    </section>
+
+    <div
+      v-else-if="migrationNotice"
+      class="px-4 py-2.5 rounded-xl bg-emerald-500/10 border border-emerald-500/30 text-xs text-emerald-700 dark:text-emerald-300 flex items-center justify-between gap-2"
+    >
+      <span>{{ migrationNotice }}</span>
+      <button
+        type="button"
+        @click="migrationNotice = ''"
+        class="underline font-medium hover:opacity-80 shrink-0"
+      >
+        知道了
+      </button>
+    </div>
+
     <!-- 桌面端双栏全景布局 -->
     <div class="grid grid-cols-1 lg:grid-cols-12 gap-6">
       <!-- 左栏: 双模日历 + 紧凑热力图 + 多层级标签树 -->
@@ -296,16 +349,23 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onMounted, nextTick, watch } from 'vue';
+import { computed, onMounted, nextTick, ref, watch } from 'vue';
 import { useRoute } from 'vue-router';
 import { Filter, Sparkles, AlertTriangle, RotateCcw, CloudUpload, Trash2 } from 'lucide-vue-next';
-import api from '../api/client';
+import api, { resolveApiBaseUrl } from '../api/client';
+import { useAuthStore } from '../stores/auth';
 import { useNotesStore } from '../stores/notes';
 import { useCalendarStore } from '../stores/calendar';
 import { THEME_OPTIONS, useThemeStore } from '../stores/theme';
 import { useUiStore } from '../stores/ui';
 import { getMoodMeta } from '../utils/moods';
-import { formatOfflineTimestamp } from '../utils/offlineCache';
+import {
+  adoptLegacyOfflineData,
+  discardLegacyOfflineData,
+  formatOfflineTimestamp,
+  getLegacyOfflineMigrationInfo,
+  LegacyOfflineMigrationInfo,
+} from '../utils/offlineCache';
 import { consumePendingDeepLinkNoteId } from '../utils/nativeBridge';
 import DualCalendar from '../components/DualCalendar.vue';
 import ActivityHeatmap from '../components/ActivityHeatmap.vue';
@@ -315,10 +375,52 @@ import NoteCard from '../components/NoteCard.vue';
 import TagFilterBar from '../components/TagFilterBar.vue';
 
 const route = useRoute();
+const authStore = useAuthStore();
 const notesStore = useNotesStore();
 const calendarStore = useCalendarStore();
 const themeStore = useThemeStore();
 const uiStore = useUiStore();
+
+const currentServerUrl = computed(() => resolveApiBaseUrl());
+const legacyMigrationInfo = ref<LegacyOfflineMigrationInfo | null>(null);
+const migrationNotice = ref('');
+const migrationError = ref('');
+
+function refreshLegacyMigrationInfo() {
+  const email = authStore.email;
+  if (!email) {
+    legacyMigrationInfo.value = null;
+    return;
+  }
+  const info = getLegacyOfflineMigrationInfo(email);
+  legacyMigrationInfo.value = info.hasAny ? info : null;
+}
+
+function confirmAdoptLegacyData() {
+  migrationError.value = '';
+  const serverUrl = resolveApiBaseUrl();
+  const result = adoptLegacyOfflineData(authStore.email, serverUrl);
+  if (!result.ok) {
+    migrationError.value = '本地存储空间不足或不可用，旧版数据迁移失败，原数据已保留';
+    return;
+  }
+  legacyMigrationInfo.value = null;
+  notesStore.loadOutbox();
+  if (result.adoptedComposerDraft) {
+    uiStore.requestComposerDraftReload();
+  }
+  if (result.adoptedCache && notesStore.notes.length === 0 && notesStore.errorMessage) {
+    void notesStore.fetchNotes();
+  }
+  migrationNotice.value = `已将旧版离线数据迁移至当前服务端（${serverUrl || '当前实例'}）`;
+}
+
+function confirmDiscardLegacyData() {
+  migrationError.value = '';
+  discardLegacyOfflineData(authStore.email);
+  legacyMigrationInfo.value = null;
+  migrationNotice.value = '已丢弃旧版本地离线数据';
+}
 
 const greetingInfo = computed(() => {
   const hour = new Date().getHours();
@@ -367,11 +469,13 @@ function scrollToAndHighlight(noteId: string) {
 async function focusNoteById(targetNoteId: string) {
   const trimmed = (targetNoteId || '').trim();
   if (!trimmed) return;
+  const sessionNonce = notesStore.sessionNonce;
 
   let exists = notesStore.notes.some((n) => n.id === trimmed);
   if (!exists) {
     try {
       const res = await api.getNote(trimmed);
+      if (notesStore.sessionNonce !== sessionNonce) return;
       if (res.data && !notesStore.notes.some((n) => n.id === trimmed)) {
         notesStore.notes.unshift(res.data);
         exists = true;
@@ -380,11 +484,19 @@ async function focusNoteById(targetNoteId: string) {
       console.warn('深链指定笔记获取失败:', err);
     }
   }
+  if (notesStore.sessionNonce !== sessionNonce) return;
   if (exists) {
     scrollToAndHighlight(trimmed);
   }
   uiStore.clearHighlightNote();
 }
+
+watch(
+  () => authStore.email,
+  () => {
+    refreshLegacyMigrationInfo();
+  }
+);
 
 watch(
   () => uiStore.highlightNonce,
@@ -405,6 +517,7 @@ watch(
 );
 
 onMounted(async () => {
+  refreshLegacyMigrationInfo();
   notesStore.loadOutbox();
   await notesStore.fetchNotes();
   calendarStore.fetchTags();

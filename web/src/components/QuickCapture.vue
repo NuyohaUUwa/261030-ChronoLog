@@ -303,10 +303,30 @@ function scheduleDraftSave() {
   }, 300);
 }
 
+function resetComposerLocalOnly() {
+  if (draftSaveTimer) {
+    clearTimeout(draftSaveTimer);
+    draftSaveTimer = undefined;
+  }
+  hydratingDraft = true;
+  content.value = '';
+  selectedMood.value = '';
+  isCapsule.value = false;
+  customUnlockInput.value = '';
+  submitError.value = '';
+  lastSubmitNetworkError.value = false;
+  nextTick(() => {
+    hydratingDraft = false;
+  });
+}
+
 function restoreDraftForCurrentAccount() {
   if (!authStore.email) return;
   const saved = loadComposerDraft(authStore.email);
-  if (!saved) return;
+  if (!saved) {
+    resetComposerLocalOnly();
+    return;
+  }
   hydratingDraft = true;
   content.value = saved.rawContent;
   selectedMood.value = saved.mood;
@@ -319,21 +339,8 @@ function restoreDraftForCurrentAccount() {
 }
 
 function resetComposerFields() {
-  if (draftSaveTimer) {
-    clearTimeout(draftSaveTimer);
-    draftSaveTimer = undefined;
-  }
-  hydratingDraft = true;
-  content.value = '';
-  selectedMood.value = '';
-  isCapsule.value = false;
-  customUnlockInput.value = '';
-  submitError.value = '';
-  lastSubmitNetworkError.value = false;
+  resetComposerLocalOnly();
   clearComposerDraft(authStore.email);
-  nextTick(() => {
-    hydratingDraft = false;
-  });
 }
 
 function showDraftNotice(msg: string) {
@@ -371,6 +378,15 @@ onBeforeUnmount(() => {
     clearTimeout(feedbackTimer);
   }
 });
+
+watch(
+  () => uiStore.composerDraftReloadNonce,
+  () => {
+    if (!content.value.trim() && !selectedMood.value && !isCapsule.value) {
+      restoreDraftForCurrentAccount();
+    }
+  }
+);
 
 watch(
   () => authStore.email,
@@ -439,6 +455,15 @@ function saveCurrentToOutbox() {
   if (saved) {
     resetComposerFields();
     showDraftNotice('📥 已存入离线草稿箱，恢复联网后可一键同步上云');
+  } else {
+    draftFeedback.value = '';
+    if (feedbackTimer) {
+      clearTimeout(feedbackTimer);
+      feedbackTimer = undefined;
+    }
+    submitError.value =
+      notesStore.outboxSyncError || '本地存储空间不足或不可用，离线草稿保存失败';
+    lastSubmitNetworkError.value = false;
   }
 }
 
@@ -457,16 +482,21 @@ async function handleSubmit() {
     unlock_at: isCapsule.value ? resolvedUnlockAtIso.value : undefined,
   };
 
+  const submitSessionNonce = notesStore.sessionNonce;
   submitting.value = true;
   submitError.value = '';
   lastSubmitNetworkError.value = false;
   draftFeedback.value = '';
   try {
     await notesStore.createNote(textToSave, options);
-    resetComposerFields();
+    if (notesStore.sessionNonce === submitSessionNonce) {
+      resetComposerFields();
+    }
   } catch (err) {
-    submitError.value = getApiErrorMessage(err, '保存笔记失败，请检查网络或后端服务');
-    lastSubmitNetworkError.value = isNetworkError(err);
+    if (notesStore.sessionNonce === submitSessionNonce) {
+      submitError.value = getApiErrorMessage(err, '保存笔记失败，请检查网络或后端服务');
+      lastSubmitNetworkError.value = isNetworkError(err);
+    }
     console.error(err);
   } finally {
     submitting.value = false;

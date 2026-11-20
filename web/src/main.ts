@@ -2,9 +2,12 @@ import { createApp } from 'vue';
 import { createPinia } from 'pinia';
 import router from './router';
 import App from './App.vue';
-import { registerUnauthorizedHandler } from './api/client';
+import { registerServerChangeHandler, registerUnauthorizedHandler } from './api/client';
 import { useAuthStore } from './stores/auth';
+import { useCalendarStore } from './stores/calendar';
+import { useNotesStore } from './stores/notes';
 import { useThemeStore } from './stores/theme';
+import { useUiStore } from './stores/ui';
 import './style.css';
 
 const app = createApp(App);
@@ -16,6 +19,12 @@ useThemeStore(pinia).initTheme();
 
 registerUnauthorizedHandler(() => {
   useAuthStore(pinia).clearLocalAuth();
+});
+
+registerServerChangeHandler(() => {
+  useNotesStore(pinia).resetState();
+  useCalendarStore(pinia).resetState();
+  useUiStore(pinia).resetState();
 });
 
 app.mount('#app');

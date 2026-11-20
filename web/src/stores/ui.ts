@@ -21,6 +21,7 @@ export const useUiStore = defineStore('ui', {
     isQuickCaptureFocused: false,
     focusCaptureNonce: 0,
     pendingFocusCapture: false,
+    composerDraftReloadNonce: 0,
   }),
   actions: {
     openSerendipity() {
@@ -71,6 +72,9 @@ export const useUiStore = defineStore('ui', {
       this.pendingFocusCapture = false;
       return pending;
     },
+    requestComposerDraftReload() {
+      this.composerDraftReloadNonce++;
+    },
     resetState() {
       this.showSerendipity = false;
       this.showInsights = false;
@@ -84,6 +88,7 @@ export const useUiStore = defineStore('ui', {
       this.isQuickCaptureFocused = false;
       this.focusCaptureNonce = 0;
       this.pendingFocusCapture = false;
+      this.composerDraftReloadNonce = 0;
     },
   },
 });

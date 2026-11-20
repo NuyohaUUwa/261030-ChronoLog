@@ -1,6 +1,8 @@
-import axios from 'axios';
+import axios, { AxiosRequestConfig } from 'axios';
 import { Capacitor } from '@capacitor/core';
+import { getActivePinia } from 'pinia';
 import router from '../router';
+import { registerDefaultServerUrlResolver } from '../utils/offlineCache';
 
 const NATIVE_DEBUG_DEFAULT_API_BASE_URL = 'http://127.0.0.1:18080/api/v1';
 const NATIVE_SERVER_OVERRIDE_KEY = 'chronolog_api_base_url';
@@ -9,9 +11,20 @@ export const REMOTE_NETWORK_ERROR_MESSAGE = '无法连接到服务端，请检�
 const MISSING_RELEASE_API_BASE_URL_MESSAGE = '未配置服务端地址（VITE_API_BASE_URL），请重新构建应用';
 
 let unauthorizedHandler: (() => void) | null = null;
+let serverChangeHandler: ((nextBaseUrl: string, prevBaseUrl: string) => void) | null = null;
 
 export function registerUnauthorizedHandler(handler: () => void) {
   unauthorizedHandler = handler;
+}
+
+export function registerServerChangeHandler(
+  handler: (nextBaseUrl: string, prevBaseUrl: string) => void
+) {
+  serverChangeHandler = handler;
+}
+
+function getRuntimeEnv(): Record<string, string | undefined> {
+  return (import.meta as { env?: Record<string, string | undefined> }).env || {};
 }
 
 function normalizeBaseUrl(raw?: string): string {
@@ -28,15 +41,15 @@ export function formatApiBaseUrlInput(raw: string): string {
 }
 
 export function getBuildDefaultApiBaseUrl(): string {
-  const configured = normalizeBaseUrl(import.meta.env.VITE_API_BASE_URL);
+  const env = getRuntimeEnv();
+  const configured = normalizeBaseUrl(env.VITE_API_BASE_URL);
   if (!Capacitor.isNativePlatform()) {
     return configured || '/api/v1';
   }
   if (configured) {
     return configured;
   }
-  const isReleaseMode =
-    import.meta.env.MODE === 'android-release' || import.meta.env.VITE_ANDROID_ENV === 'release';
+  const isReleaseMode = env.MODE === 'android-release' || env.VITE_ANDROID_ENV === 'release';
   if (isReleaseMode) {
     return '';
   }
@@ -47,26 +60,59 @@ export function resolveApiBaseUrl(): string {
   if (!Capacitor.isNativePlatform()) {
     return getBuildDefaultApiBaseUrl();
   }
-  try {
-    const override = normalizeBaseUrl(localStorage.getItem(NATIVE_SERVER_OVERRIDE_KEY) || '');
-    if (override && /^https?:\/\//i.test(override)) {
-      return override;
+  if (typeof localStorage !== 'undefined') {
+    try {
+      const override = normalizeBaseUrl(localStorage.getItem(NATIVE_SERVER_OVERRIDE_KEY) || '');
+      if (override && /^https?:\/\//i.test(override)) {
+        return override;
+      }
+    } catch {
+      // ignore storage read error
     }
-  } catch {
-    // ignore storage read error
   }
   return getBuildDefaultApiBaseUrl();
 }
 
+registerDefaultServerUrlResolver(resolveApiBaseUrl);
+
+function resetClientStoresOnServerChange(nextBaseUrl: string, prevBaseUrl: string) {
+  if (serverChangeHandler) {
+    serverChangeHandler(nextBaseUrl, prevBaseUrl);
+    return;
+  }
+  const active = getActivePinia() as
+    | { _s?: Map<string, { resetState?: () => void }> }
+    | undefined;
+  if (active?._s) {
+    for (const storeId of ['notes', 'calendar', 'ui']) {
+      active._s.get(storeId)?.resetState?.();
+    }
+  }
+}
+
 export function setNativeApiBaseUrl(raw: string): string {
+  const prevResolved = resolveApiBaseUrl();
+  let prevOverride = '';
+  if (typeof localStorage !== 'undefined') {
+    try {
+      prevOverride = normalizeBaseUrl(localStorage.getItem(NATIVE_SERVER_OVERRIDE_KEY) || '');
+    } catch {
+      // ignore storage read error
+    }
+  }
   const formatted = formatApiBaseUrlInput(raw);
-  if (!formatted) {
-    localStorage.removeItem(NATIVE_SERVER_OVERRIDE_KEY);
-  } else {
-    localStorage.setItem(NATIVE_SERVER_OVERRIDE_KEY, formatted);
+  if (typeof localStorage !== 'undefined') {
+    if (!formatted) {
+      localStorage.removeItem(NATIVE_SERVER_OVERRIDE_KEY);
+    } else {
+      localStorage.setItem(NATIVE_SERVER_OVERRIDE_KEY, formatted);
+    }
   }
   const resolved = resolveApiBaseUrl();
   apiClient.defaults.baseURL = resolved;
+  if (prevResolved !== resolved || prevOverride !== formatted) {
+    resetClientStoresOnServerChange(resolved, prevResolved);
+  }
   return resolved;
 }
 
@@ -78,8 +124,8 @@ export function getAndroidBuildEnv(): 'release' | 'debug' | 'web' {
   if (!Capacitor.isNativePlatform()) {
     return 'web';
   }
-  const isReleaseMode =
-    import.meta.env.MODE === 'android-release' || import.meta.env.VITE_ANDROID_ENV === 'release';
+  const env = getRuntimeEnv();
+  const isReleaseMode = env.MODE === 'android-release' || env.VITE_ANDROID_ENV === 'release';
   return isReleaseMode ? 'release' : 'debug';
 }
 
@@ -205,12 +251,16 @@ export interface InsightsSummary {
   badges: InsightBadge[];
 }
 
+export type NotifyChannelMode = 'inherit' | 'custom';
+
 export interface AuthUserPayload {
   token?: string;
   email: string;
   is_admin: boolean;
   ntfy_topic?: string;
   notify_channel?: string;
+  notify_channel_mode?: NotifyChannelMode;
+  default_notify_channel?: string;
   webhook_url?: string;
   notify_email?: string;
   timezone?: string;
@@ -225,6 +275,8 @@ export interface SystemUserSummary {
   email: string;
   is_admin: boolean;
   notify_channel: string;
+  notify_channel_mode?: NotifyChannelMode;
+  default_notify_channel?: string;
   daily_ai_quota: number;
   ai_calls_today: number;
   is_disabled: boolean;
@@ -235,6 +287,17 @@ export interface SystemUserSummary {
 export interface CreateNoteOptions {
   unlock_at?: string;
   mood?: string;
+  client_request_id?: string;
+}
+
+export interface ApiRequestOverride {
+  baseURL?: string;
+  headers?: Record<string, string>;
+}
+
+interface PinnedAxiosRequestConfig extends AxiosRequestConfig {
+  _explicitBaseURL?: boolean;
+  _explicitAuthorization?: boolean;
 }
 
 export interface UpdateNotePayload {
@@ -246,7 +309,7 @@ export interface UpdateNotePayload {
   updated_at: string;
 }
 
-const apiClient = axios.create({
+export const apiClient = axios.create({
   baseURL: API_BASE_URL,
   timeout: 15000,
   headers: {
@@ -254,15 +317,39 @@ const apiClient = axios.create({
   },
 });
 
+function readAuthHeader(headers: unknown): string {
+  if (!headers || typeof headers !== 'object') return '';
+  const maybeHeaders = headers as {
+    get?: (name: string) => unknown;
+    Authorization?: unknown;
+    authorization?: unknown;
+  };
+  if (typeof maybeHeaders.get === 'function') {
+    const val = maybeHeaders.get('Authorization') ?? maybeHeaders.get('authorization');
+    if (typeof val === 'string') return val;
+  }
+  if (typeof maybeHeaders.Authorization === 'string') return maybeHeaders.Authorization;
+  if (typeof maybeHeaders.authorization === 'string') return maybeHeaders.authorization;
+  return '';
+}
+
 apiClient.interceptors.request.use((config) => {
-  const currentBaseUrl = resolveApiBaseUrl();
-  if (Capacitor.isNativePlatform() && !currentBaseUrl) {
+  const pinned = config as PinnedAxiosRequestConfig;
+  if (!pinned._explicitBaseURL) {
+    const currentBaseUrl = resolveApiBaseUrl();
+    if (Capacitor.isNativePlatform() && !currentBaseUrl) {
+      return Promise.reject(new Error(MISSING_RELEASE_API_BASE_URL_MESSAGE));
+    }
+    config.baseURL = currentBaseUrl;
+  } else if (Capacitor.isNativePlatform() && !config.baseURL) {
     return Promise.reject(new Error(MISSING_RELEASE_API_BASE_URL_MESSAGE));
   }
-  config.baseURL = currentBaseUrl;
-  const token = localStorage.getItem('token');
-  if (token) {
-    config.headers.Authorization = `Bearer ${token}`;
+
+  if (!pinned._explicitAuthorization) {
+    const token = typeof localStorage !== 'undefined' ? localStorage.getItem('token') : null;
+    if (token) {
+      config.headers.Authorization = `Bearer ${token}`;
+    }
   }
   return config;
 });
@@ -271,22 +358,38 @@ apiClient.interceptors.response.use(
   (response) => response,
   (error) => {
     if (error.response?.status === 401) {
-      localStorage.removeItem('token');
-      localStorage.removeItem('user_email');
-      localStorage.removeItem('is_admin');
-      localStorage.removeItem('ai_mode');
-      localStorage.removeItem('notifications_mode');
-      localStorage.removeItem('notify_channel');
-      localStorage.removeItem('webhook_url');
-      localStorage.removeItem('notify_email');
-      localStorage.removeItem('timezone');
-      localStorage.removeItem('daily_ai_quota');
-      localStorage.removeItem('ai_calls_today');
-      unauthorizedHandler?.();
-      const currentRoute = router.currentRoute.value;
-      if (currentRoute.path !== '/login') {
-        const redirectPath = currentRoute.fullPath || '/';
-        router.replace({ path: '/login', query: { redirect: redirectPath } });
+      const reqConfig = error.config as PinnedAxiosRequestConfig | undefined;
+      const sentAuth = readAuthHeader(reqConfig?.headers);
+      const currentToken = typeof localStorage !== 'undefined' ? localStorage.getItem('token') || '' : '';
+      const sentBaseUrl = typeof reqConfig?.baseURL === 'string' ? reqConfig.baseURL : '';
+      const currentBaseUrl = resolveApiBaseUrl();
+      const isStalePinnedRequest =
+        Boolean(reqConfig?._explicitAuthorization || reqConfig?._explicitBaseURL) &&
+        ((currentToken && sentAuth && sentAuth !== `Bearer ${currentToken}`) ||
+          (currentBaseUrl && sentBaseUrl && sentBaseUrl !== currentBaseUrl));
+
+      if (!isStalePinnedRequest) {
+        if (typeof localStorage !== 'undefined') {
+          localStorage.removeItem('token');
+          localStorage.removeItem('user_email');
+          localStorage.removeItem('is_admin');
+          localStorage.removeItem('ai_mode');
+          localStorage.removeItem('notifications_mode');
+          localStorage.removeItem('notify_channel');
+          localStorage.removeItem('notify_channel_mode');
+          localStorage.removeItem('default_notify_channel');
+          localStorage.removeItem('webhook_url');
+          localStorage.removeItem('notify_email');
+          localStorage.removeItem('timezone');
+          localStorage.removeItem('daily_ai_quota');
+          localStorage.removeItem('ai_calls_today');
+        }
+        unauthorizedHandler?.();
+        const currentRoute = router.currentRoute.value;
+        if (currentRoute.path !== '/login') {
+          const redirectPath = currentRoute.fullPath || '/';
+          router.replace({ path: '/login', query: { redirect: redirectPath } });
+        }
       }
     }
     return Promise.reject(error);
@@ -319,6 +422,8 @@ export default {
       message: string;
       ntfy_topic: string;
       notify_channel: string;
+      notify_channel_mode?: NotifyChannelMode;
+      default_notify_channel?: string;
       webhook_url: string;
       notify_email: string;
       timezone: string;
@@ -339,12 +444,24 @@ export default {
   },
 
   // 笔记
-  createNote(rawContent: string, options?: CreateNoteOptions) {
-    return apiClient.post<{ id: string; status: string }>('/notes', {
-      raw_content: rawContent,
-      ...(options?.unlock_at ? { unlock_at: options.unlock_at } : {}),
-      ...(options?.mood ? { mood: options.mood } : {}),
-    });
+  createNote(rawContent: string, options?: CreateNoteOptions, requestConfig?: ApiRequestOverride) {
+    const config: PinnedAxiosRequestConfig | undefined = requestConfig
+      ? {
+          ...requestConfig,
+          _explicitBaseURL: typeof requestConfig.baseURL === 'string',
+          _explicitAuthorization: Boolean(requestConfig.headers?.Authorization),
+        }
+      : undefined;
+    return apiClient.post<{ id: string; status: string; deduplicated?: boolean }>(
+      '/notes',
+      {
+        raw_content: rawContent,
+        ...(options?.unlock_at ? { unlock_at: options.unlock_at } : {}),
+        ...(options?.mood ? { mood: options.mood } : {}),
+        ...(options?.client_request_id ? { client_request_id: options.client_request_id } : {}),
+      },
+      config
+    );
   },
   listNotes(params: { date?: string; tag?: string; keyword?: string; page?: number; limit?: number }) {
     return apiClient.get<{ items: Note[]; total: number; page: number; limit: number }>('/notes', { params });
