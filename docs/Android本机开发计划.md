@@ -1,6 +1,6 @@
 # Android 本机开发计划
 
-更新：2026-11-20。按照最新规划，Android 移动端开发处于 **阶段三**；本文维护移动端原生适配范围与实际操作步骤；状态统一在 [进度表](开发实施状态.md)。核心闭环（A01–A03）及候选增强（A-E01–A-E04，提交 `59fe61f` / 修复 `8818401`）均已完成编码、本机构建签名校验及离线/深链模拟实测；当前电脑未连接手机，真机安装与原生通知栏点按联调待连接手机后补验。
+更新：2026-11-20。按照最新规划，Android 移动端开发处于 **阶段三**；本文维护移动端原生适配范围与实际操作步骤；状态统一在 [进度表](开发实施状态.md)。核心闭环（A01–A03）及候选增强（A-E01–A-E04，提交 `59fe61f` / `8818401` / `5ae715e`）均已完成编码、双 APK 签名构建及真机 USB 闭环实测（Vivo V2509A / `10AFA40H2B002QN`，Debug APK 对接本机隔离 mock 后端）；`app-release.apk` 对接正式服的实装验证待本轮修订部署 N100 后按需执行。
 
 ## 首包与后续边界
 
@@ -82,6 +82,6 @@ npm run android:apk:release  # 内嵌 https://chronolog.uufang.space/api/v1 -> a
 npm run build:android:apks   # 依次分步构建 Debug 与 Release 双包
 ```
 
-2026-11-20 验证边界：已通过 `npm run build`、`.\gradlew.bat testDebugUnitTest --no-daemon`、`apksigner.bat` / `aapt2.exe` 签名与包体分离校验及隔离环境 Playwright 全链路模拟（详见 [增强功能评审与测试记录](增强功能评审与测试记录.md)）。**当前电脑未连接手机（`adb devices -l` 为空），真机安装、物理机通知栏点按深链及安全区实际视觉表现待连接手机后补验。**
+2026-11-20 真机实测（`10AFA40H2B002QN` / Vivo V2509A / `app-debug.apk` 4,535,663 B）：已在隔离本机 mock 后端（`127.0.0.1:18098` 经 `adb reverse tcp:18080 tcp:18098`）完整跑通冷启动、`ChronoLogNative` 桥接注册、账号注册与 `chronolog_cache_v2_` 双维缓存、`aurora`/`midnight` 原生状态栏底色与亮暗图标联动、断连 `PT-03` + 只读缓存 + 离线草稿箱保存与恢复联网一键同步、`chronolog_reminders` 原生通知栏弹出及 `chronolog://note?note_id=...` 冷/热启动深链直达（0 未捕获 JS 异常，测试后已清理端口映射与临时后端；详见 [增强功能评审与测试记录](增强功能评审与测试记录.md)）。`app-release.apk` 对接线上 N100 的实装测试待本轮修订上线后按需补验。
 
 环境变化时更新实际版本和路径；工程建立后将规划命令核实为真实命令；交付时同步进度表与验证记录。不要再维护第二份勾选进度清单。
