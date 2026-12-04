@@ -299,83 +299,215 @@
       </div>
     </div>
 
-    <!-- A-E03 原生通知栏推送与深链定位诊断卡片（原生端或开发测试可见） -->
+    <!-- A-E03 设备连接诊断与原生调试工具（原生端或开发测试可见） -->
     <div v-if="showNativeTools" class="cl-card rounded-2xl p-6 space-y-4">
       <div class="flex items-center justify-between flex-wrap gap-2 border-b cl-border-soft pb-3">
         <div class="flex items-center space-x-2">
           <Smartphone class="w-4 h-4 cl-accent-text" />
-          <h3 class="text-sm font-semibold cl-text">📱 测试原生通知栏推送与深链定位</h3>
+          <h3 class="text-sm font-semibold cl-text">📱 设备环境与服务端连接</h3>
         </div>
         <span class="px-2.5 py-0.5 rounded-full text-[11px] font-medium cl-subtle cl-text-secondary border cl-border-soft">
           {{ runtimeEnvLabel }}
         </span>
       </div>
 
-      <div class="text-xs cl-text-muted space-y-1">
-        <div>当前接口地址：<span class="font-mono cl-text-secondary">{{ currentApiBaseUrl || '未配置' }}</span></div>
+      <div class="text-xs cl-text-muted space-y-1.5">
+        <div>
+          应用版本：<span class="font-mono font-medium cl-text-secondary">{{ appVersion }}</span>
+        </div>
+        <div class="flex items-center justify-between flex-wrap gap-2">
+          <span class="break-all">
+            当前接口地址：<span class="font-mono cl-text-secondary">{{ currentApiBaseUrl || '未配置' }}</span>
+          </span>
+          <button
+            v-if="nativeApp"
+            type="button"
+            @click="toggleServerEditor"
+            class="shrink-0 cl-accent-text hover:opacity-80 font-medium"
+          >
+            {{ showServerEditor ? '收起地址修改' : '修改服务端地址' }}
+          </button>
+        </div>
         <div v-if="nativeBridgeAvailable">
           系统通知权限：
           <span :class="nativeNotifGranted ? 'text-emerald-600 dark:text-emerald-300 font-semibold' : 'text-amber-600 dark:text-amber-300 font-semibold'">
-            {{ nativeNotifGranted ? '已授权' : '未授权（点击下方按钮将自动申请）' }}
+            {{ nativeNotifGranted ? '已授权' : '未授权（点击下方诊断可主动申请）' }}
           </span>
         </div>
       </div>
 
-      <div>
-        <label class="block text-xs font-medium cl-text-secondary mb-1">
-          指定深链定位笔记 ID（留空则自动匹配当前最新第一条笔记）
+      <!-- 原生端行内可展开服务端地址编辑器 -->
+      <div v-if="nativeApp && showServerEditor" class="space-y-2 p-3.5 rounded-xl cl-subtle border cl-border-soft">
+        <label for="settings-server-url" class="block text-xs font-medium cl-text-secondary">
+          服务端接口地址
         </label>
         <input
-          v-model="deepLinkTargetInput"
-          type="text"
-          placeholder="留空自动获取第一条笔记 ID，或手动粘贴 note_id"
-          class="w-full px-3.5 py-2 cl-input rounded-xl text-xs outline-none font-mono"
+          id="settings-server-url"
+          v-model="serverUrlInput"
+          type="url"
+          placeholder="例如 https://chronolog.uufang.space"
+          class="w-full px-3 py-2 cl-input rounded-lg text-xs outline-none font-mono"
         />
+        <div class="flex items-center space-x-2">
+          <button
+            type="button"
+            @click="saveServerUrl"
+            class="flex-1 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-900 text-white text-xs font-medium transition-colors"
+          >
+            保存地址
+          </button>
+          <button
+            type="button"
+            @click="resetServerUrl"
+            class="px-3 py-1.5 rounded-lg cl-card-solid cl-text-secondary border cl-border text-xs transition-colors"
+          >
+            恢复默认
+          </button>
+        </div>
+        <p
+          v-if="serverUrlFeedback"
+          class="text-[11px]"
+          :class="
+            serverUrlFeedback.type === 'ok'
+              ? 'text-emerald-600 dark:text-emerald-300'
+              : 'text-red-600 dark:text-red-300'
+          "
+        >
+          {{ serverUrlFeedback.text }}
+        </p>
       </div>
 
-      <div
-        v-if="nativeTestFeedback"
-        class="px-3.5 py-2.5 rounded-xl text-xs border"
-        :class="
-          nativeTestFeedback.type === 'ok'
-            ? 'bg-emerald-500/10 border-emerald-500/30 text-emerald-700 dark:text-emerald-300'
-            : 'bg-amber-500/10 border-amber-500/30 text-amber-700 dark:text-amber-300'
-        "
-      >
-        {{ nativeTestFeedback.text }}
+      <!-- 服务端连通性检测 -->
+      <div class="space-y-2.5">
+        <button
+          type="button"
+          @click="checkServerHealth"
+          :disabled="checkingHealth"
+          class="px-4 py-2 rounded-xl text-xs font-medium cl-subtle cl-text-secondary border cl-border hover:border-brand-400 disabled:opacity-50 transition-all inline-flex items-center space-x-1.5"
+        >
+          <Activity class="w-3.5 h-3.5 cl-accent-text" />
+          <span>{{ checkingHealth ? '正在检测连通性...' : '检测服务端连通性' }}</span>
+        </button>
+
+        <div
+          v-if="healthResult"
+          class="px-3.5 py-2.5 rounded-xl text-xs border bg-emerald-500/10 border-emerald-500/30 text-emerald-700 dark:text-emerald-300 space-y-1"
+        >
+          <div class="font-medium">
+            连通正常 · 状态: {{ healthResult.status }} · 延迟: {{ healthResult.latencyMs }} ms
+          </div>
+          <div class="text-[11px] opacity-90 font-mono break-all">
+            服务端时间: {{ healthResult.time || '-' }} · AI: {{ healthResult.aiMode || '-' }} · 通知: {{ healthResult.notificationsMode || '-' }}
+          </div>
+        </div>
+
+        <div
+          v-if="healthError"
+          class="px-3.5 py-2.5 rounded-xl text-xs border bg-red-500/10 border-red-500/30 text-red-600 dark:text-red-300"
+        >
+          {{ healthError }}
+        </div>
       </div>
 
-      <div class="flex items-center flex-wrap gap-2">
-        <button
-          type="button"
-          @click="triggerNativeNotificationTest"
-          :disabled="triggeringNativeTest"
-          class="px-4 py-2 rounded-xl text-xs font-semibold bg-brand-600 hover:bg-brand-700 disabled:opacity-50 text-white shadow-sm transition-colors"
-        >
-          {{ triggeringNativeTest ? '处理中...' : '📱 测试原生通知栏推送与深链定位' }}
-        </button>
+      <!-- 开发者原生通知与深链诊断（默认折叠） -->
+      <details class="rounded-xl cl-subtle border cl-border-soft p-3.5">
+        <summary class="text-xs font-semibold cl-text-secondary cursor-pointer select-none">
+          原生通知与深链诊断
+        </summary>
+        <div class="mt-3 space-y-3">
+          <div>
+            <label for="deeplink-target-input" class="block text-xs font-medium cl-text-secondary mb-1">
+              指定深链定位笔记 ID（留空则自动匹配当前最新第一条笔记）
+            </label>
+            <input
+              id="deeplink-target-input"
+              v-model="deepLinkTargetInput"
+              type="text"
+              placeholder="留空自动获取第一条笔记 ID，或手动粘贴 note_id"
+              class="w-full px-3.5 py-2 cl-input rounded-xl text-xs outline-none font-mono"
+            />
+          </div>
 
-        <button
-          type="button"
-          @click="triggerDirectDeepLinkTest"
-          class="px-3.5 py-2 rounded-xl text-xs font-medium cl-subtle cl-text-secondary border cl-border hover:border-brand-400 transition-colors"
-        >
-          🔗 立即模拟深链跳转定位
-        </button>
+          <div
+            v-if="nativeTestFeedback"
+            class="px-3.5 py-2.5 rounded-xl text-xs border"
+            :class="
+              nativeTestFeedback.type === 'ok'
+                ? 'bg-emerald-500/10 border-emerald-500/30 text-emerald-700 dark:text-emerald-300'
+                : 'bg-amber-500/10 border-amber-500/30 text-amber-700 dark:text-amber-300'
+            "
+          >
+            {{ nativeTestFeedback.text }}
+          </div>
 
-        <button
-          v-if="nativeBridgeAvailable && !nativeNotifGranted"
-          type="button"
-          @click="requestPermissionNow"
-          class="px-3.5 py-2 rounded-xl text-xs font-medium cl-subtle cl-text-secondary border cl-border hover:border-amber-400 transition-colors"
-        >
-          🔔 申请通知权限
-        </button>
-      </div>
+          <div class="flex items-center flex-wrap gap-2">
+            <button
+              type="button"
+              @click="triggerNativeNotificationTest"
+              :disabled="triggeringNativeTest"
+              class="px-4 py-2 rounded-xl text-xs font-semibold bg-brand-600 hover:bg-brand-700 disabled:opacity-50 text-white shadow-sm transition-colors"
+            >
+              {{ triggeringNativeTest ? '处理中...' : '📱 测试原生通知栏推送与深链定位' }}
+            </button>
+
+            <button
+              type="button"
+              @click="triggerDirectDeepLinkTest"
+              class="px-3.5 py-2 rounded-xl text-xs font-medium cl-card-solid cl-text-secondary border cl-border hover:border-brand-400 transition-colors"
+            >
+              🔗 立即模拟深链跳转定位
+            </button>
+
+            <button
+              v-if="nativeBridgeAvailable && !nativeNotifGranted"
+              type="button"
+              @click="requestPermissionNow"
+              class="px-3.5 py-2 rounded-xl text-xs font-medium cl-card-solid cl-text-secondary border cl-border hover:border-amber-400 transition-colors"
+            >
+              🔔 申请通知权限
+            </button>
+          </div>
+        </div>
+      </details>
     </div>
 
-    <!-- 管理员专属面板：多账号与配额管理 + 提示词工程 -->
+    <!-- 管理员专属面板：系统维护 + 多账号与配额管理 + 提示词工程 -->
     <template v-if="authStore.isAdmin">
+      <div class="cl-card rounded-2xl p-5 sm:p-6 space-y-3">
+        <div class="flex items-center justify-between flex-wrap gap-3">
+          <div class="space-y-0.5">
+            <h3 class="text-sm font-semibold cl-text flex items-center space-x-2">
+              <Database class="w-4 h-4 cl-accent-text" />
+              <span>系统维护：索引重建</span>
+            </h3>
+            <p class="text-xs cl-text-muted">
+              从 Markdown 源文件重新构建全站 SQLite FTS5 检索与日历索引（用于数据恢复或手工编辑文件后同步）。
+            </p>
+          </div>
+          <button
+            type="button"
+            @click="handleRebuildIndex"
+            :disabled="rebuildingIndex"
+            class="px-4 py-2 rounded-xl text-xs font-semibold bg-brand-600 hover:bg-brand-700 disabled:opacity-50 text-white shadow-sm transition-colors inline-flex items-center space-x-1.5 shrink-0"
+          >
+            <RefreshCw class="w-3.5 h-3.5" :class="{ 'animate-spin': rebuildingIndex }" />
+            <span>{{ rebuildingIndex ? '正在重建索引...' : '重建全量索引' }}</span>
+          </button>
+        </div>
+
+        <div
+          v-if="rebuildFeedback"
+          class="px-3.5 py-2.5 rounded-xl text-xs border"
+          :class="
+            rebuildFeedback.type === 'ok'
+              ? 'bg-emerald-500/10 border-emerald-500/30 text-emerald-700 dark:text-emerald-300'
+              : 'bg-red-500/10 border-red-500/30 text-red-600 dark:text-red-300'
+          "
+        >
+          {{ rebuildFeedback.text }}
+        </div>
+      </div>
+
       <AdminUsersPanel />
       <PromptTester />
     </template>
@@ -394,7 +526,7 @@
 
 <script setup lang="ts">
 import { computed, ref, onMounted } from 'vue';
-import { User, Bell, Sparkles, Palette, Smartphone } from 'lucide-vue-next';
+import { User, Bell, Sparkles, Palette, Smartphone, Activity, Database, RefreshCw } from 'lucide-vue-next';
 import { useAuthStore } from '../stores/auth';
 import { useNotesStore } from '../stores/notes';
 import { THEME_OPTIONS, useThemeStore } from '../stores/theme';
@@ -403,8 +535,10 @@ import api, {
   getApiErrorMessage,
   isNativePlatform,
   resolveApiBaseUrl,
+  setNativeApiBaseUrl,
 } from '../api/client';
 import {
+  getNativeAppVersion,
   hasNativeBridge,
   hasNativeNotificationPermission,
   requestNativeNotificationPermission,
@@ -474,6 +608,21 @@ const nativeApp = isNativePlatform();
 const nativeBridgeAvailable = ref(hasNativeBridge());
 const nativeNotifGranted = ref(hasNativeNotificationPermission());
 const currentApiBaseUrl = ref(resolveApiBaseUrl());
+const appVersion = computed(() => getNativeAppVersion() || 'Web');
+const showServerEditor = ref(false);
+const serverUrlInput = ref(currentApiBaseUrl.value);
+const serverUrlFeedback = ref<{ type: 'ok' | 'err'; text: string } | null>(null);
+const checkingHealth = ref(false);
+const healthResult = ref<{
+  status: string;
+  latencyMs: number;
+  time: string;
+  aiMode: string;
+  notificationsMode: string;
+} | null>(null);
+const healthError = ref('');
+const rebuildingIndex = ref(false);
+const rebuildFeedback = ref<{ type: 'ok' | 'err'; text: string } | null>(null);
 const deepLinkTargetInput = ref('');
 const triggeringNativeTest = ref(false);
 const nativeTestFeedback = ref<{ type: 'ok' | 'warn'; text: string } | null>(null);
@@ -613,6 +762,82 @@ async function triggerDirectDeepLinkTest() {
     return;
   }
   window.dispatchEvent(new CustomEvent('chronolog:deeplink', { detail: { noteId } }));
+}
+
+function toggleServerEditor() {
+  showServerEditor.value = !showServerEditor.value;
+  serverUrlInput.value = currentApiBaseUrl.value;
+  serverUrlFeedback.value = null;
+}
+
+function saveServerUrl() {
+  serverUrlFeedback.value = null;
+  try {
+    currentApiBaseUrl.value = setNativeApiBaseUrl(serverUrlInput.value);
+    serverUrlInput.value = currentApiBaseUrl.value;
+    healthResult.value = null;
+    healthError.value = '';
+    serverUrlFeedback.value = { type: 'ok', text: '已更新服务端地址' };
+  } catch (err: unknown) {
+    serverUrlFeedback.value = {
+      type: 'err',
+      text: err instanceof Error ? err.message : '服务端地址格式无效',
+    };
+  }
+}
+
+function resetServerUrl() {
+  currentApiBaseUrl.value = setNativeApiBaseUrl('');
+  serverUrlInput.value = currentApiBaseUrl.value;
+  healthResult.value = null;
+  healthError.value = '';
+  serverUrlFeedback.value = { type: 'ok', text: '已恢复默认服务端地址' };
+}
+
+async function checkServerHealth() {
+  if (checkingHealth.value) return;
+  checkingHealth.value = true;
+  healthResult.value = null;
+  healthError.value = '';
+  currentApiBaseUrl.value = resolveApiBaseUrl();
+  const t0 = performance.now();
+  try {
+    const res = await api.checkHealth();
+    const latencyMs = Math.max(1, Math.round(performance.now() - t0));
+    healthResult.value = {
+      status: res.data.status || 'ok',
+      latencyMs,
+      time: res.data.time || '',
+      aiMode: res.data.ai_mode || '',
+      notificationsMode: res.data.notifications_mode || '',
+    };
+  } catch (err: unknown) {
+    healthError.value = getApiErrorMessage(err, '服务端连通性检测失败，请检查地址或网络');
+  } finally {
+    checkingHealth.value = false;
+  }
+}
+
+async function handleRebuildIndex() {
+  if (rebuildingIndex.value) return;
+  rebuildingIndex.value = true;
+  rebuildFeedback.value = null;
+  try {
+    const res = await api.rebuildIndex();
+    const usersCount = res.data.users_rebuilt ?? 0;
+    const notesCount = res.data.notes_rebuilt ?? 0;
+    rebuildFeedback.value = {
+      type: 'ok',
+      text: `全量索引重建完成（状态: ${res.data.status || 'ok'}，已重建 ${usersCount} 个账号 / ${notesCount} 篇笔记）`,
+    };
+  } catch (err: unknown) {
+    rebuildFeedback.value = {
+      type: 'err',
+      text: getApiErrorMessage(err, '触发全量索引重建失败，请稍后重试'),
+    };
+  } finally {
+    rebuildingIndex.value = false;
+  }
 }
 
 async function saveSettings() {

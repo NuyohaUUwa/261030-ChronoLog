@@ -6,6 +6,8 @@ export interface ChronoLogNativeBridge {
   hasNotificationPermission?: () => boolean;
   showNativeNotification?: (title: string, body: string, noteId: string) => boolean;
   consumePendingDeepLinkNoteId?: () => string;
+  getAppVersion?: () => string;
+  sharePngDataUrl?: (dataUrl: string, fileName: string) => boolean;
 }
 
 declare global {
@@ -92,5 +94,31 @@ export function showNativeNotification(
   } catch (err) {
     console.warn('调用原生通知失败:', err);
     return { supported: true, sent: false };
+  }
+}
+
+export function getNativeAppVersion(): string {
+  try {
+    if (typeof window === 'undefined') return '';
+    const raw = window.ChronoLogNative?.getAppVersion?.();
+    return typeof raw === 'string' ? raw.trim() : '';
+  } catch {
+    return '';
+  }
+}
+
+export function shareNativePng(
+  dataUrl: string,
+  fileName: string
+): { supported: boolean; shared: boolean } {
+  if (typeof window === 'undefined' || typeof window.ChronoLogNative?.sharePngDataUrl !== 'function') {
+    return { supported: false, shared: false };
+  }
+  try {
+    const shared = Boolean(window.ChronoLogNative.sharePngDataUrl(dataUrl, fileName));
+    return { supported: true, shared };
+  } catch (err) {
+    console.warn('调用原生分享卡片失败:', err);
+    return { supported: true, shared: false };
   }
 }

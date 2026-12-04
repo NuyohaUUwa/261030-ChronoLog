@@ -33,7 +33,7 @@
           <button
             type="button"
             @click="uiStore.openFocusPod()"
-            class="px-3.5 py-2 rounded-2xl text-xs font-semibold bg-gradient-to-r from-emerald-500/15 to-teal-500/15 hover:from-emerald-500/25 hover:to-teal-500/25 text-emerald-800 dark:text-emerald-200 border border-emerald-500/30 transition-all flex items-center space-x-1.5 shadow-sm"
+            class="hidden md:inline-flex px-3.5 py-2 rounded-2xl text-xs font-semibold bg-gradient-to-r from-emerald-500/15 to-teal-500/15 hover:from-emerald-500/25 hover:to-teal-500/25 text-emerald-800 dark:text-emerald-200 border border-emerald-500/30 transition-all items-center space-x-1.5 shadow-sm"
           >
             <span>🎧</span>
             <span>心流专注舱</span>
@@ -42,14 +42,14 @@
           <button
             type="button"
             @click="uiStore.openInsights()"
-            class="px-3.5 py-2 rounded-2xl text-xs font-semibold bg-gradient-to-r from-violet-500/15 to-sky-500/15 hover:from-violet-500/25 hover:to-sky-500/25 text-violet-800 dark:text-violet-200 border border-violet-500/30 transition-all flex items-center space-x-1.5 shadow-sm"
+            class="hidden md:inline-flex px-3.5 py-2 rounded-2xl text-xs font-semibold bg-gradient-to-r from-violet-500/15 to-sky-500/15 hover:from-violet-500/25 hover:to-sky-500/25 text-violet-800 dark:text-violet-200 border border-violet-500/30 transition-all items-center space-x-1.5 shadow-sm"
           >
             <span>✨</span>
             <span>能量勋章馆</span>
           </button>
 
           <!-- 当前主题切换快捷胶囊 -->
-          <div class="flex items-center rounded-2xl cl-subtle p-1 border cl-border-soft">
+          <div class="hidden md:flex items-center rounded-2xl cl-subtle p-1 border cl-border-soft">
             <button
               v-for="opt in THEME_OPTIONS"
               :key="opt.id"
@@ -133,8 +133,69 @@
         <TagTree />
       </aside>
 
-      <!-- 中栏: 离线草稿箱 + 极速快录 + 笔记流 -->
+      <!-- 中栏: 网络/深链提示 + 离线草稿箱 + 极速快录 + 笔记流 -->
       <main class="lg:col-span-8 space-y-5">
+        <!-- 🌐 网络恢复快捷提示横幅 -->
+        <div
+          v-if="showNetworkRestoredBanner"
+          role="status"
+          class="px-4 py-2.5 rounded-xl bg-emerald-500/12 border border-emerald-500/30 text-xs text-emerald-800 dark:text-emerald-200 flex items-center justify-between flex-wrap gap-2"
+        >
+          <div class="flex items-center space-x-2">
+            <Wifi class="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0" />
+            <span class="font-medium">网络已恢复</span>
+          </div>
+          <div class="flex items-center flex-wrap gap-2">
+            <button
+              type="button"
+              @click="handleRefreshAfterOnline"
+              :disabled="notesStore.loading"
+              class="px-2.5 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 text-white font-medium transition-colors"
+            >
+              {{ notesStore.loading ? '刷新中...' : '刷新列表' }}
+            </button>
+            <button
+              v-if="notesStore.outboxDrafts.length > 0"
+              type="button"
+              @click="handleSyncDraftsAfterOnline"
+              :disabled="notesStore.syncingOutbox"
+              class="px-2.5 py-1 rounded-lg cl-card-solid cl-text border cl-border hover:border-emerald-500 disabled:opacity-50 font-medium transition-colors"
+            >
+              {{ notesStore.syncingOutbox ? '同步中...' : '同步草稿' }}
+            </button>
+            <button
+              type="button"
+              @click="dismissNetworkRestoredBanner"
+              class="p-1 rounded-lg hover:bg-emerald-500/15 transition-colors"
+              aria-label="关闭网络恢复提示"
+              title="关闭提示"
+            >
+              <X class="w-3.5 h-3.5" />
+            </button>
+          </div>
+        </div>
+
+        <!-- 🔗 深链笔记定位失败提示横幅 -->
+        <div
+          v-if="deepLinkNotice"
+          role="alert"
+          class="px-4 py-2.5 rounded-xl bg-amber-500/12 border border-amber-500/30 text-xs text-amber-800 dark:text-amber-200 flex items-center justify-between gap-3"
+        >
+          <div class="flex items-center space-x-2 min-w-0">
+            <AlertTriangle class="w-4 h-4 text-amber-500 shrink-0" />
+            <span class="break-words">{{ deepLinkNotice }}</span>
+          </div>
+          <button
+            type="button"
+            @click="deepLinkNotice = ''"
+            class="p-1 rounded-lg hover:bg-amber-500/15 shrink-0 transition-colors"
+            aria-label="关闭深链提示"
+            title="关闭提示"
+          >
+            <X class="w-3.5 h-3.5" />
+          </button>
+        </div>
+
         <!-- ☁️ 离线草稿箱卡片（存在待发草稿时展示） -->
         <section
           v-if="notesStore.outboxDrafts.length > 0"
@@ -152,7 +213,7 @@
               :disabled="notesStore.syncingOutbox"
               class="px-3.5 py-1.5 rounded-xl text-xs font-semibold bg-brand-600 hover:bg-brand-700 disabled:opacity-50 text-white shadow-sm transition-colors flex items-center space-x-1.5"
             >
-              <CloudUpload class="w-3.5 h-3.5" :class="{ 'animate-bounce': notesStore.syncingOutbox }" />
+              <CloudUpload class="w-3.5 h-3.5" :class="{ 'animate-pulse': notesStore.syncingOutbox }" />
               <span>{{ notesStore.syncingOutbox ? '正在同步上云...' : '☁️ 一键同步上云' }}</span>
             </button>
           </div>
@@ -349,10 +410,10 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onMounted, nextTick, ref, watch } from 'vue';
+import { computed, onBeforeUnmount, onMounted, nextTick, ref, watch } from 'vue';
 import { useRoute } from 'vue-router';
-import { Filter, Sparkles, AlertTriangle, RotateCcw, CloudUpload, Trash2 } from 'lucide-vue-next';
-import api, { resolveApiBaseUrl } from '../api/client';
+import { Filter, Sparkles, AlertTriangle, RotateCcw, CloudUpload, Trash2, Wifi, X } from 'lucide-vue-next';
+import api, { getApiErrorMessage, resolveApiBaseUrl } from '../api/client';
 import { useAuthStore } from '../stores/auth';
 import { useNotesStore } from '../stores/notes';
 import { useCalendarStore } from '../stores/calendar';
@@ -385,6 +446,43 @@ const currentServerUrl = computed(() => resolveApiBaseUrl());
 const legacyMigrationInfo = ref<LegacyOfflineMigrationInfo | null>(null);
 const migrationNotice = ref('');
 const migrationError = ref('');
+const deepLinkNotice = ref('');
+const networkRestoredVisible = ref(false);
+
+const showNetworkRestoredBanner = computed(() => {
+  return networkRestoredVisible.value && (notesStore.offlineMode || notesStore.outboxDrafts.length > 0);
+});
+
+function handleWindowOnline() {
+  if (notesStore.offlineMode || notesStore.outboxDrafts.length > 0) {
+    networkRestoredVisible.value = true;
+  }
+}
+
+function handleWindowOffline() {
+  networkRestoredVisible.value = false;
+}
+
+function dismissNetworkRestoredBanner() {
+  networkRestoredVisible.value = false;
+}
+
+async function handleRefreshAfterOnline() {
+  await notesStore.fetchNotes();
+  calendarStore.fetchTags();
+  calendarStore.fetchHeatmap();
+  calendarStore.fetchInsights();
+  if (!notesStore.offlineMode && !notesStore.errorMessage && notesStore.outboxDrafts.length === 0) {
+    networkRestoredVisible.value = false;
+  }
+}
+
+async function handleSyncDraftsAfterOnline() {
+  await notesStore.syncOutboxDrafts();
+  if (!notesStore.offlineMode && notesStore.outboxDrafts.length === 0 && !notesStore.outboxSyncError) {
+    networkRestoredVisible.value = false;
+  }
+}
 
 function refreshLegacyMigrationInfo() {
   const email = authStore.email;
@@ -457,7 +555,10 @@ function scrollToAndHighlight(noteId: string) {
   nextTick(() => {
     const el = document.getElementById(`note-${noteId}`);
     if (el) {
-      el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      const prefersReduced =
+        typeof window !== 'undefined' &&
+        window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+      el.scrollIntoView({ behavior: prefersReduced ? 'auto' : 'smooth', block: 'center' });
       el.classList.add('ring-2', 'ring-brand-500');
       setTimeout(() => {
         el.classList.remove('ring-2', 'ring-brand-500');
@@ -470,23 +571,34 @@ async function focusNoteById(targetNoteId: string) {
   const trimmed = (targetNoteId || '').trim();
   if (!trimmed) return;
   const sessionNonce = notesStore.sessionNonce;
+  deepLinkNotice.value = '';
 
   let exists = notesStore.notes.some((n) => n.id === trimmed);
+  let fetchError = '';
   if (!exists) {
     try {
       const res = await api.getNote(trimmed);
       if (notesStore.sessionNonce !== sessionNonce) return;
-      if (res.data && !notesStore.notes.some((n) => n.id === trimmed)) {
-        notesStore.notes.unshift(res.data);
+      if (res.data) {
+        if (!notesStore.notes.some((n) => n.id === trimmed)) {
+          notesStore.notes.unshift(res.data);
+        }
         exists = true;
       }
     } catch (err) {
       console.warn('深链指定笔记获取失败:', err);
+      if (notesStore.sessionNonce !== sessionNonce) return;
+      fetchError = getApiErrorMessage(err, '');
     }
   }
   if (notesStore.sessionNonce !== sessionNonce) return;
   if (exists) {
+    deepLinkNotice.value = '';
     scrollToAndHighlight(trimmed);
+  } else {
+    deepLinkNotice.value = fetchError
+      ? `未找到指定笔记，可能已被删除或当前处于离线状态（${fetchError}）`
+      : '未找到指定笔记，可能已被删除或当前处于离线状态';
   }
   uiStore.clearHighlightNote();
 }
@@ -517,6 +629,10 @@ watch(
 );
 
 onMounted(async () => {
+  if (typeof window !== 'undefined') {
+    window.addEventListener('online', handleWindowOnline);
+    window.addEventListener('offline', handleWindowOffline);
+  }
   refreshLegacyMigrationInfo();
   notesStore.loadOutbox();
   await notesStore.fetchNotes();
@@ -530,6 +646,13 @@ onMounted(async () => {
     consumePendingDeepLinkNoteId();
   if (targetNoteId) {
     await focusNoteById(targetNoteId);
+  }
+});
+
+onBeforeUnmount(() => {
+  if (typeof window !== 'undefined') {
+    window.removeEventListener('online', handleWindowOnline);
+    window.removeEventListener('offline', handleWindowOffline);
   }
 });
 </script>

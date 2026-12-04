@@ -4,28 +4,36 @@ import android.Manifest;
 import android.app.NotificationChannel;
 import android.app.NotificationManager;
 import android.app.PendingIntent;
+import android.content.ClipData;
 import android.content.Intent;
+import android.content.pm.PackageInfo;
 import android.content.pm.PackageManager;
 import android.graphics.Color;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
 import android.text.TextUtils;
+import android.util.Base64;
 import android.util.Log;
 import android.view.Window;
 import android.view.WindowManager;
 import android.webkit.JavascriptInterface;
 import android.webkit.WebView;
+import androidx.activity.OnBackPressedCallback;
 import androidx.annotation.NonNull;
 import androidx.core.app.ActivityCompat;
 import androidx.core.app.NotificationCompat;
 import androidx.core.app.NotificationManagerCompat;
 import androidx.core.content.ContextCompat;
+import androidx.core.content.FileProvider;
 import androidx.core.view.WindowCompat;
 import androidx.core.view.WindowInsetsControllerCompat;
 import com.getcapacitor.Bridge;
 import com.getcapacitor.BridgeActivity;
+import java.io.File;
+import java.io.FileOutputStream;
 import java.util.List;
+import java.util.Locale;
 import org.json.JSONObject;
 
 public class MainActivity extends BridgeActivity {
@@ -34,6 +42,10 @@ public class MainActivity extends BridgeActivity {
     private static final String REMINDER_CHANNEL_ID = "chronolog_reminders";
     private static final String EXTRA_NOTE_ID = "chronolog_note_id";
     private static final int REQ_POST_NOTIFICATIONS = 1001;
+    private static final int MAX_SHARE_PNG_BYTES = 8 * 1024 * 1024;
+    private static final String DATA_URL_PNG_PREFIX = "data:image/png;base64,";
+
+    private OnBackPressedCallback backCallback;
 
     private final Object deepLinkLock = new Object();
     private String pendingDeepLinkNoteId = null;
@@ -51,6 +63,7 @@ public class MainActivity extends BridgeActivity {
         super.onCreate(savedInstanceState);
         createNotificationChannel();
         registerNativeBridge();
+        registerBackHandler();
         handleDeepLinkIntent(getIntent(), false);
     }
 
@@ -107,6 +120,70 @@ public class MainActivity extends BridgeActivity {
         if (webView != null) {
             webView.addJavascriptInterface(new ChronoLogNativeBridge(), "ChronoLogNative");
         }
+    }
+
+    private void registerBackHandler() {
+        backCallback = new OnBackPressedCallback(true) {
+            @Override
+            public void handleOnBackPressed() {
+                Bridge currentBridge = getBridge();
+                WebView webView = currentBridge != null ? currentBridge.getWebView() : null;
+                if (webView == null) {
+                    backCallback.setEnabled(false);
+                    getOnBackPressedDispatcher().onBackPressed();
+                    backCallback.setEnabled(true);
+                    return;
+                }
+                try {
+                    webView.evaluateJavascript(
+                        "window.__chronologHandleBack ? window.__chronologHandleBack() : false",
+                        value -> {
+                            if (!"true".equals(value)) {
+                                runOnUiThread(() -> {
+                                    if (isFinishing() || isDestroyed()) {
+                                        return;
+                                    }
+                                    backCallback.setEnabled(false);
+                                    getOnBackPressedDispatcher().onBackPressed();
+                                    backCallback.setEnabled(true);
+                                });
+                            }
+                        }
+                    );
+                } catch (Exception e) {
+                    Log.w(TAG, "evaluateJavascript back handler failed", e);
+                    backCallback.setEnabled(false);
+                    getOnBackPressedDispatcher().onBackPressed();
+                    backCallback.setEnabled(true);
+                }
+            }
+        };
+        getOnBackPressedDispatcher().addCallback(this, backCallback);
+    }
+
+    @SuppressWarnings("deprecation")
+    private PackageInfo getLegacyPackageInfo(PackageManager pm)
+        throws PackageManager.NameNotFoundException {
+        return pm.getPackageInfo(getPackageName(), 0);
+    }
+
+    private String sanitizeShareFileName(String rawFileName) {
+        String candidate = rawFileName == null ? "" : rawFileName.trim();
+        candidate = candidate.replaceAll("[^a-zA-Z0-9._-]", "_");
+        while (candidate.startsWith(".")) {
+            candidate = candidate.substring(1);
+        }
+        candidate = candidate.replaceAll("\\.{2,}", ".");
+        if (candidate.isEmpty() || ".png".equalsIgnoreCase(candidate)) {
+            return "chronolog-card.png";
+        }
+        if (!candidate.toLowerCase(Locale.ROOT).endsWith(".png")) {
+            candidate = candidate + ".png";
+        }
+        if (candidate.length() > 80) {
+            candidate = candidate.substring(0, 76) + ".png";
+        }
+        return candidate;
     }
 
     private void createNotificationChannel() {
@@ -266,7 +343,8 @@ public class MainActivity extends BridgeActivity {
         PendingIntent pendingIntent = PendingIntent.getActivity(this, requestCode, intent, flags);
 
         NotificationCompat.Builder builder = new NotificationCompat.Builder(this, REMINDER_CHANNEL_ID)
-            .setSmallIcon(R.mipmap.ic_launcher)
+            .setSmallIcon(R.drawable.ic_stat_chronolog)
+            .setColor(0xFF059669)
             .setContentTitle(safeTitle)
             .setContentText(safeBody)
             .setStyle(new NotificationCompat.BigTextStyle().bigText(safeBody))
@@ -369,6 +447,91 @@ public class MainActivity extends BridgeActivity {
                 String current = pendingDeepLinkNoteId;
                 pendingDeepLinkNoteId = null;
                 return current != null ? current : "";
+            }
+        }
+
+        @JavascriptInterface
+        public String getAppVersion() {
+            try {
+                PackageManager pm = getPackageManager();
+                PackageInfo info;
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                    info = pm.getPackageInfo(
+                        getPackageName(),
+                        PackageManager.PackageInfoFlags.of(0)
+                    );
+                } else {
+                    info = getLegacyPackageInfo(pm);
+                }
+                if (info != null && !TextUtils.isEmpty(info.versionName)) {
+                    return info.versionName;
+                }
+            } catch (Exception e) {
+                Log.w(TAG, "Failed to read package versionName", e);
+            }
+            return "1.1.0";
+        }
+
+        @JavascriptInterface
+        public boolean sharePngDataUrl(String dataUrl, String fileName) {
+            if (TextUtils.isEmpty(dataUrl)) {
+                return false;
+            }
+            try {
+                String payload = dataUrl.trim();
+                if (payload.regionMatches(true, 0, DATA_URL_PNG_PREFIX, 0, DATA_URL_PNG_PREFIX.length())) {
+                    payload = payload.substring(DATA_URL_PNG_PREFIX.length());
+                }
+                if (TextUtils.isEmpty(payload) || payload.length() > 12 * 1024 * 1024) {
+                    return false;
+                }
+
+                byte[] bytes = Base64.decode(payload, Base64.DEFAULT);
+                if (bytes == null || bytes.length == 0 || bytes.length > MAX_SHARE_PNG_BYTES) {
+                    return false;
+                }
+
+                String safeName = sanitizeShareFileName(fileName);
+                File sharedDir = new File(getCacheDir(), "shared");
+                if (!sharedDir.isDirectory() && !sharedDir.mkdirs()) {
+                    return false;
+                }
+
+                File outFile = new File(sharedDir, safeName);
+                try (FileOutputStream fos = new FileOutputStream(outFile, false)) {
+                    fos.write(bytes);
+                    fos.flush();
+                }
+
+                Uri contentUri = FileProvider.getUriForFile(
+                    MainActivity.this,
+                    getPackageName() + ".fileprovider",
+                    outFile
+                );
+
+                Intent shareIntent = new Intent(Intent.ACTION_SEND);
+                shareIntent.setType("image/png");
+                shareIntent.putExtra(Intent.EXTRA_STREAM, contentUri);
+                shareIntent.setClipData(ClipData.newRawUri("ChronoLog Card", contentUri));
+                shareIntent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+
+                Intent chooser = Intent.createChooser(shareIntent, "分享或保存手账卡片");
+                chooser.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+
+                runOnUiThread(() -> {
+                    if (isFinishing() || isDestroyed()) {
+                        return;
+                    }
+                    try {
+                        startActivity(chooser);
+                    } catch (Exception e) {
+                        Log.w(TAG, "Failed to start share chooser", e);
+                    }
+                });
+                return true;
+            } catch (Exception e) {
+                Log.w(TAG, "sharePngDataUrl failed", e);
+                return false;
             }
         }
     }

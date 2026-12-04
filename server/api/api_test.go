@@ -1669,3 +1669,222 @@ func TestAPI_ActiveAccountMiddlewareStates(t *testing.T) {
 		t.Fatalf("数据库故障时应返回 503 SERVICE_UNAVAILABLE，实际 %d %s", w.Code, w.Body.String())
 	}
 }
+
+func TestAPI_UpdateNoteReminders(t *testing.T) {
+	env := setupTestServerFull(t, nil, nil)
+	defer env.cleanup()
+	r := env.router
+
+	regBody, _ := json.Marshal(map[string]string{
+		"email":    "rem_editor@test.local",
+		"password": "password123",
+	})
+	w := httptest.NewRecorder()
+	req, _ := http.NewRequest(http.MethodPost, "/api/v1/auth/register", bytes.NewReader(regBody))
+	r.ServeHTTP(w, req)
+	if w.Code != http.StatusOK {
+		t.Fatalf("注册失败: %d %s", w.Code, w.Body.String())
+	}
+	var regResp AuthResponse
+	_ = json.Unmarshal(w.Body.Bytes(), &regResp)
+	token := regResp.Token
+
+	createBody, _ := json.Marshal(map[string]string{
+		"raw_content": "手账待办测试笔记",
+	})
+	w = httptest.NewRecorder()
+	req, _ = http.NewRequest(http.MethodPost, "/api/v1/notes", bytes.NewReader(createBody))
+	req.Header.Set("Authorization", "Bearer "+token)
+	r.ServeHTTP(w, req)
+	if w.Code != http.StatusAccepted {
+		t.Fatalf("创建笔记失败: %d %s", w.Code, w.Body.String())
+	}
+	var createResp map[string]string
+	_ = json.Unmarshal(w.Body.Bytes(), &createResp)
+	noteID := createResp["id"]
+
+	// 等待异步 AI 初始化完成以免竞态影响 updated_at
+	var initialNote storage.Note
+	for i := 0; i < 20; i++ {
+		w = httptest.NewRecorder()
+		req, _ = http.NewRequest(http.MethodGet, "/api/v1/notes/"+noteID, nil)
+		req.Header.Set("Authorization", "Bearer "+token)
+		r.ServeHTTP(w, req)
+		_ = json.Unmarshal(w.Body.Bytes(), &initialNote)
+		if initialNote.ProcessingStatus != "processing" {
+			break
+		}
+		time.Sleep(25 * time.Millisecond)
+	}
+
+	// 1. 手动新增提醒：空 ID 自动生成 + 空 Status 默认 pending + UTC 时间规范化为用户时区 RFC3339
+	addBody, _ := json.Marshal(map[string]any{
+		"updated_at": initialNote.UpdatedAt,
+		"reminders": []map[string]any{
+			{
+				"title":     "  提交周报  ",
+				"remind_at": "2026-12-01T01:30:00Z",
+				"reason":    "  每周五例行  ",
+			},
+		},
+	})
+	w = httptest.NewRecorder()
+	req, _ = http.NewRequest(http.MethodPut, "/api/v1/notes/"+noteID, bytes.NewReader(addBody))
+	req.Header.Set("Authorization", "Bearer "+token)
+	r.ServeHTTP(w, req)
+	if w.Code != http.StatusOK {
+		t.Fatalf("手动创建提醒失败: %d %s", w.Code, w.Body.String())
+	}
+	var afterAdd storage.Note
+	_ = json.Unmarshal(w.Body.Bytes(), &afterAdd)
+	if len(afterAdd.Reminders) != 1 {
+		t.Fatalf("期望 1 条提醒，实际 %d", len(afterAdd.Reminders))
+	}
+	rem := afterAdd.Reminders[0]
+	if !strings.HasPrefix(rem.ID, "rem_") {
+		t.Fatalf("期望自动生成 rem_ 前缀 ID，实际 %q", rem.ID)
+	}
+	if rem.Title != "提交周报" || rem.Reason != "每周五例行" {
+		t.Fatalf("期望标题和备注已 trim，实际 title=%q reason=%q", rem.Title, rem.Reason)
+	}
+	if rem.RemindAt != "2026-12-01T09:30:00+08:00" {
+		t.Fatalf("期望时间规范化为 Asia/Shanghai RFC3339，实际 %q", rem.RemindAt)
+	}
+	if rem.Status != "pending" || rem.NotificationStatus != "pending" || rem.NotificationRetries != 0 {
+		t.Fatalf("新提醒状态初始化异常: %+v", rem)
+	}
+
+	// 2. 模拟该提醒已发送通知，随后仅修改标题（时间未变）应保留 NotificationStatus & NotificationRetries
+	shLoc, _ := time.LoadLocation("Asia/Shanghai")
+	mutatedNote, err := env.mdStore.MutateNoteAtomic("rem_editor@test.local", noteID, func(n *storage.Note) error {
+		n.Reminders[0].NotificationStatus = "sent"
+		n.Reminders[0].NotificationRetries = 2
+		return nil
+	}, shLoc)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	editTitleBody, _ := json.Marshal(map[string]any{
+		"updated_at": mutatedNote.UpdatedAt,
+		"reminders": []map[string]any{
+			{
+				"id":        rem.ID,
+				"title":     "提交季度周报",
+				"remind_at": "2026-12-01T09:30:00+08:00",
+				"status":    "pending",
+			},
+		},
+	})
+	w = httptest.NewRecorder()
+	req, _ = http.NewRequest(http.MethodPut, "/api/v1/notes/"+noteID, bytes.NewReader(editTitleBody))
+	req.Header.Set("Authorization", "Bearer "+token)
+	r.ServeHTTP(w, req)
+	if w.Code != http.StatusOK {
+		t.Fatalf("修改提醒标题失败: %d %s", w.Code, w.Body.String())
+	}
+	var afterTitleEdit storage.Note
+	_ = json.Unmarshal(w.Body.Bytes(), &afterTitleEdit)
+	if afterTitleEdit.Reminders[0].Title != "提交季度周报" {
+		t.Fatalf("标题未更新: %+v", afterTitleEdit.Reminders[0])
+	}
+	if afterTitleEdit.Reminders[0].NotificationStatus != "sent" || afterTitleEdit.Reminders[0].NotificationRetries != 2 {
+		t.Fatalf("未改动提醒时间时应保留通知状态与重试次数，实际: %+v", afterTitleEdit.Reminders[0])
+	}
+
+	// 3. pending 状态下修改 remind_at，应重置 NotificationStatus="pending" 且 NotificationRetries=0
+	editTimeBody, _ := json.Marshal(map[string]any{
+		"updated_at": afterTitleEdit.UpdatedAt,
+		"reminders": []map[string]any{
+			{
+				"id":        rem.ID,
+				"title":     "提交季度周报",
+				"remind_at": "2026-12-01T14:00",
+				"status":    "pending",
+			},
+		},
+	})
+	w = httptest.NewRecorder()
+	req, _ = http.NewRequest(http.MethodPut, "/api/v1/notes/"+noteID, bytes.NewReader(editTimeBody))
+	req.Header.Set("Authorization", "Bearer "+token)
+	r.ServeHTTP(w, req)
+	if w.Code != http.StatusOK {
+		t.Fatalf("修改提醒时间失败: %d %s", w.Code, w.Body.String())
+	}
+	var afterTimeEdit storage.Note
+	_ = json.Unmarshal(w.Body.Bytes(), &afterTimeEdit)
+	if afterTimeEdit.Reminders[0].RemindAt != "2026-12-01T14:00:00+08:00" {
+		t.Fatalf("弹性时间解析格式不符: %q", afterTimeEdit.Reminders[0].RemindAt)
+	}
+	if afterTimeEdit.Reminders[0].NotificationStatus != "pending" || afterTimeEdit.Reminders[0].NotificationRetries != 0 {
+		t.Fatalf("修改 pending 提醒时间后应重置通知状态与重试次数，实际: %+v", afterTimeEdit.Reminders[0])
+	}
+
+	// 4. 非法参数校验：空标题、无效时间、未知状态、超过 20 条均返回 HTTP 400 INVALID_PARAMS
+	invalidPayloads := []map[string]any{
+		{
+			"reminders": []map[string]any{
+				{"title": "   ", "remind_at": "2026-12-01T10:00:00+08:00"},
+			},
+		},
+		{
+			"reminders": []map[string]any{
+				{"title": "有效标题", "remind_at": "not-a-timestamp"},
+			},
+		},
+		{
+			"reminders": []map[string]any{
+				{"title": "有效标题", "remind_at": ""},
+			},
+		},
+		{
+			"reminders": []map[string]any{
+				{"title": "有效标题", "remind_at": "2026-12-01T10:00:00+08:00", "status": "unknown"},
+			},
+		},
+	}
+	for i, payload := range invalidPayloads {
+		badBody, _ := json.Marshal(payload)
+		w = httptest.NewRecorder()
+		req, _ = http.NewRequest(http.MethodPut, "/api/v1/notes/"+noteID, bytes.NewReader(badBody))
+		req.Header.Set("Authorization", "Bearer "+token)
+		r.ServeHTTP(w, req)
+		if w.Code != http.StatusBadRequest || !strings.Contains(w.Body.String(), "INVALID_PARAMS") {
+			t.Fatalf("非法用例 #%d 期望返回 400 INVALID_PARAMS，实际 %d %s", i, w.Code, w.Body.String())
+		}
+	}
+
+	tooMany := make([]map[string]any, 21)
+	for i := range tooMany {
+		tooMany[i] = map[string]any{
+			"title":     fmt.Sprintf("待办 %d", i+1),
+			"remind_at": "2026-12-01T10:00:00+08:00",
+		}
+	}
+	tooManyBody, _ := json.Marshal(map[string]any{"reminders": tooMany})
+	w = httptest.NewRecorder()
+	req, _ = http.NewRequest(http.MethodPut, "/api/v1/notes/"+noteID, bytes.NewReader(tooManyBody))
+	req.Header.Set("Authorization", "Bearer "+token)
+	r.ServeHTTP(w, req)
+	if w.Code != http.StatusBadRequest || !strings.Contains(w.Body.String(), "INVALID_PARAMS") {
+		t.Fatalf("超过 20 条提醒应返回 400 INVALID_PARAMS，实际 %d %s", w.Code, w.Body.String())
+	}
+
+	// 5. 传入空数组 [] 删除全部提醒
+	clearBody, _ := json.Marshal(map[string]any{
+		"updated_at": afterTimeEdit.UpdatedAt,
+		"reminders":  []any{},
+	})
+	w = httptest.NewRecorder()
+	req, _ = http.NewRequest(http.MethodPut, "/api/v1/notes/"+noteID, bytes.NewReader(clearBody))
+	req.Header.Set("Authorization", "Bearer "+token)
+	r.ServeHTTP(w, req)
+	if w.Code != http.StatusOK {
+		t.Fatalf("清空提醒失败: %d %s", w.Code, w.Body.String())
+	}
+	var afterClear storage.Note
+	_ = json.Unmarshal(w.Body.Bytes(), &afterClear)
+	if len(afterClear.Reminders) != 0 {
+		t.Fatalf("清空提醒后期望长度为 0，实际: %+v", afterClear.Reminders)
+	}
+}

@@ -15,6 +15,7 @@
         </h3>
         <button
           v-if="notesStore.selectedDate"
+          type="button"
           @click="notesStore.setSelectedDate('')"
           class="text-xs cl-accent-text hover:underline font-medium"
         >
@@ -22,9 +23,48 @@
         </button>
       </div>
 
+      <!-- 当前活动过滤器横幅 -->
+      <div
+        v-if="notesStore.selectedDate || notesStore.selectedTag || notesStore.searchKeyword"
+        class="flex items-center justify-between cl-accent-soft border border-brand-500/30 px-4 py-2 rounded-xl text-xs"
+      >
+        <div class="flex items-center flex-wrap gap-2">
+          <Filter class="w-3.5 h-3.5 cl-accent-text" />
+          <span>当前筛选:</span>
+          <span v-if="notesStore.selectedDate" class="font-semibold">{{ notesStore.selectedDate }}</span>
+          <span v-if="notesStore.selectedTag" class="font-semibold">#{{ notesStore.selectedTag }}</span>
+          <span v-if="notesStore.searchKeyword" class="font-semibold">"{{ notesStore.searchKeyword }}"</span>
+        </div>
+        <button
+          type="button"
+          @click="notesStore.clearFilters"
+          class="text-xs cl-accent-text hover:opacity-80 underline font-medium shrink-0"
+        >
+          重置筛选
+        </button>
+      </div>
+
+      <!-- 加载失败但已有卡片时的浮动警告条 -->
+      <div
+        v-if="notesStore.errorMessage && notesStore.notes.length > 0"
+        class="bg-amber-500/15 border border-amber-500/30 rounded-xl px-4 py-2.5 flex items-center justify-between text-xs text-amber-700 dark:text-amber-300"
+      >
+        <div class="flex items-center space-x-2">
+          <AlertTriangle class="w-4 h-4 text-amber-500 shrink-0" />
+          <span>{{ notesStore.errorMessage }}</span>
+        </div>
+        <button
+          type="button"
+          @click="notesStore.retryFetch()"
+          class="underline font-medium hover:opacity-80 shrink-0 ml-2"
+        >
+          重试加载
+        </button>
+      </div>
+
       <!-- 异常提示横幅 -->
       <div
-        v-if="notesStore.errorMessage"
+        v-else-if="notesStore.errorMessage && notesStore.notes.length === 0"
         class="bg-red-500/10 border border-red-500/30 rounded-2xl p-6 text-center space-y-3"
       >
         <AlertTriangle class="w-8 h-8 text-red-500 mx-auto" />
@@ -69,7 +109,7 @@
 
 <script setup lang="ts">
 import { onMounted } from 'vue';
-import { AlertTriangle, RotateCcw } from 'lucide-vue-next';
+import { AlertTriangle, RotateCcw, Filter } from 'lucide-vue-next';
 import { useNotesStore } from '../stores/notes';
 import { useCalendarStore } from '../stores/calendar';
 import ActivityHeatmap from '../components/ActivityHeatmap.vue';

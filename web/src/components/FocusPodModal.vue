@@ -5,17 +5,24 @@
       class="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/70 backdrop-blur-md"
       @click.self="closeModal"
     >
-      <div class="cl-card-solid rounded-3xl w-full max-w-xl overflow-hidden shadow-2xl border cl-border">
+      <div
+        class="cl-card-solid rounded-3xl w-full max-w-xl overflow-hidden shadow-2xl border cl-border"
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="focus-pod-modal-title"
+      >
         <!-- 顶部头部 -->
         <div class="px-5 py-4 cl-card-header flex items-center justify-between">
           <div class="flex items-center space-x-2">
             <Headphones class="w-4 h-4 cl-accent-text" />
-            <h3 class="text-sm font-semibold cl-text">沉浸式心流专注舱</h3>
+            <h3 id="focus-pod-modal-title" class="text-sm font-semibold cl-text">沉浸式心流专注舱</h3>
           </div>
           <button
+            type="button"
             @click="closeModal"
             class="p-1.5 rounded-lg cl-text-muted hover:cl-text cl-subtle transition-colors"
             title="退出专注舱并释放音频资源"
+            aria-label="关闭"
           >
             <X class="w-4 h-4" />
           </button>
@@ -283,7 +290,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onBeforeUnmount, reactive, ref, watch } from 'vue';
+import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue';
 import {
   Headphones,
   X,
@@ -334,6 +341,33 @@ const soundState = reactive<Record<SoundscapeId, { active: boolean; volume: numb
   ocean: { active: false, volume: 65 },
   cafe: { active: false, volume: 55 },
 });
+let previousBodyOverflow: string | null = null;
+
+function handleKeydown(event: KeyboardEvent) {
+  if (event.key === 'Escape') {
+    closeModal();
+  }
+}
+
+function lockModalInteractions() {
+  if (typeof window !== 'undefined') {
+    window.addEventListener('keydown', handleKeydown);
+  }
+  if (typeof document !== 'undefined' && previousBodyOverflow === null) {
+    previousBodyOverflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+  }
+}
+
+function releaseModalInteractions() {
+  if (typeof window !== 'undefined') {
+    window.removeEventListener('keydown', handleKeydown);
+  }
+  if (typeof document !== 'undefined' && previousBodyOverflow !== null) {
+    document.body.style.overflow = previousBodyOverflow;
+    previousBodyOverflow = null;
+  }
+}
 
 const ringCircumference = 2 * Math.PI * 78;
 
@@ -416,6 +450,7 @@ watch(
   () => uiStore.showFocusPod,
   async (isOpen) => {
     if (isOpen) {
+      lockModalInteractions();
       phase.value = 'idle';
       todoCompleted.value = false;
       noteSaved.value = false;
@@ -429,6 +464,7 @@ watch(
         selectedTodoKey.value = '';
       }
     } else {
+      releaseModalInteractions();
       clearTimerInterval();
       resetSoundState();
       await audioEngine.dispose();
@@ -436,7 +472,14 @@ watch(
   }
 );
 
+onMounted(() => {
+  if (uiStore.showFocusPod) {
+    lockModalInteractions();
+  }
+});
+
 onBeforeUnmount(() => {
+  releaseModalInteractions();
   clearTimerInterval();
   resetSoundState();
   void audioEngine.dispose();

@@ -5,7 +5,12 @@
       class="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/60 backdrop-blur-sm"
       @click.self="uiStore.closeShareCard"
     >
-      <div class="cl-card-solid rounded-3xl w-full max-w-lg overflow-hidden shadow-2xl border cl-border animate-in fade-in zoom-in-95 duration-200">
+      <div
+        role="dialog"
+        aria-modal="true"
+        aria-label="生成手账分享卡"
+        class="cl-card-solid rounded-3xl w-full max-w-lg overflow-hidden shadow-2xl border cl-border animate-in fade-in zoom-in-95 duration-200"
+      >
         <!-- 弹窗头部 -->
         <div class="px-5 py-4 cl-card-header flex items-center justify-between">
           <div class="flex items-center space-x-2">
@@ -13,7 +18,9 @@
             <h3 class="text-sm font-semibold cl-text">生成手账分享卡</h3>
           </div>
           <button
+            type="button"
             @click="uiStore.closeShareCard"
+            aria-label="关闭"
             class="p-1.5 rounded-lg cl-text-muted hover:cl-text cl-subtle transition-colors"
           >
             <X class="w-4 h-4" />
@@ -109,6 +116,29 @@
             </div>
           </div>
 
+          <!-- 操作反馈提示 -->
+          <div
+            v-if="shareFeedback"
+            role="status"
+            aria-live="polite"
+            class="px-3 py-2 rounded-xl text-xs border flex items-center justify-between gap-2"
+            :class="
+              shareFeedback.type === 'success'
+                ? 'bg-emerald-500/10 border-emerald-500/30 text-emerald-700 dark:text-emerald-300'
+                : 'bg-red-500/10 border-red-500/30 text-red-600 dark:text-red-300'
+            "
+          >
+            <span>{{ shareFeedback.message }}</span>
+            <button
+              type="button"
+              @click="shareFeedback = null"
+              aria-label="关闭提示"
+              class="shrink-0 opacity-70 hover:opacity-100"
+            >
+              <X class="w-3.5 h-3.5" />
+            </button>
+          </div>
+
           <!-- 操作按钮 -->
           <div class="flex items-center justify-end gap-2.5 pt-1">
             <button
@@ -128,7 +158,7 @@
               class="px-4 py-2 rounded-xl text-xs font-medium bg-brand-600 hover:bg-brand-700 text-white shadow-sm disabled:opacity-50 transition-all flex items-center space-x-1.5"
             >
               <Download class="w-3.5 h-3.5" />
-              <span>{{ exporting ? '正在渲染...' : '导出 PNG 图片' }}</span>
+              <span>{{ exporting ? '正在渲染...' : nativeShareSupported ? '分享 / 保存 PNG' : '导出 PNG 图片' }}</span>
             </button>
           </div>
         </div>
@@ -138,12 +168,13 @@
 </template>
 
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue';
+import { computed, onBeforeUnmount, ref, watch } from 'vue';
 import { Sparkles, X, Copy, Check, Download } from 'lucide-vue-next';
 import { useUiStore } from '../stores/ui';
 import { useThemeStore } from '../stores/theme';
 import { getMoodMeta } from '../utils/moods';
 import { copyTextToClipboard } from '../utils/clipboard';
+import { hasNativeBridge, shareNativePng } from '../utils/nativeBridge';
 
 type CardStyleId = 'aurora' | 'midnight' | 'parchment' | 'sunset';
 
@@ -249,16 +280,56 @@ const themeStore = useThemeStore();
 const selectedStyle = ref<CardStyleId>('aurora');
 const copied = ref(false);
 const exporting = ref(false);
+const shareFeedback = ref<{ type: 'success' | 'error'; message: string } | null>(null);
+const nativeShareSupported = computed(() => hasNativeBridge());
+
+let isDialogLocked = false;
+let previousBodyOverflow = '';
+
+function onKeyDown(event: KeyboardEvent) {
+  if (event.key === 'Escape' && uiStore.shareCardNote) {
+    event.preventDefault();
+    uiStore.closeShareCard();
+  }
+}
+
+function lockDialogEffects() {
+  if (typeof document === 'undefined' || isDialogLocked) return;
+  previousBodyOverflow = document.body.style.overflow;
+  document.body.style.overflow = 'hidden';
+  window.addEventListener('keydown', onKeyDown);
+  isDialogLocked = true;
+}
+
+function unlockDialogEffects() {
+  if (typeof document === 'undefined' || !isDialogLocked) return;
+  document.body.style.overflow = previousBodyOverflow;
+  window.removeEventListener('keydown', onKeyDown);
+  isDialogLocked = false;
+}
 
 watch(
   () => uiStore.shareCardNote,
   (note) => {
     if (note) {
       copied.value = false;
+      shareFeedback.value = null;
       selectedStyle.value = themeStore.theme;
+      lockDialogEffects();
+    } else {
+      unlockDialogEffects();
     }
-  }
+  },
+  { immediate: true }
 );
+
+watch(selectedStyle, () => {
+  shareFeedback.value = null;
+});
+
+onBeforeUnmount(() => {
+  unlockDialogEffects();
+});
 
 const activeStyle = computed(() => {
   return CARD_STYLES.find((s) => s.id === selectedStyle.value) || CARD_STYLES[0];
@@ -346,6 +417,7 @@ async function exportPng() {
   const note = uiStore.shareCardNote;
   if (!note || exporting.value) return;
   exporting.value = true;
+  shareFeedback.value = null;
 
   try {
     const style = activeStyle.value;
@@ -357,7 +429,10 @@ async function exportPng() {
 
     const measureCanvas = document.createElement('canvas');
     const mCtx = measureCanvas.getContext('2d');
-    if (!mCtx) return;
+    if (!mCtx) {
+      shareFeedback.value = { type: 'error', message: '无法初始化绘图环境，请重试' };
+      return;
+    }
 
     mCtx.font = `24px ${fontFamily}`;
     const wrappedLines = wrapCanvasText(mCtx, cardBody.value, contentWidth);
@@ -380,7 +455,10 @@ async function exportPng() {
     canvas.width = width * scale;
     canvas.height = totalHeight * scale;
     const ctx = canvas.getContext('2d');
-    if (!ctx) return;
+    if (!ctx) {
+      shareFeedback.value = { type: 'error', message: '无法创建画布上下文，请重试' };
+      return;
+    }
 
     ctx.scale(scale, scale);
 
@@ -479,12 +557,45 @@ async function exportPng() {
     ctx.fillText(rightText, width - outerPad - innerPad - rW, footerY);
 
     const dataUrl = canvas.toDataURL('image/png');
+    const fileName = `chronolog-${note.id}.png`;
+
+    if (hasNativeBridge()) {
+      const result = shareNativePng(dataUrl, fileName);
+      if (result.supported && result.shared) {
+        shareFeedback.value = {
+          type: 'success',
+          message: '已调起系统分享/保存面板',
+        };
+      } else if (!result.supported) {
+        shareFeedback.value = {
+          type: 'error',
+          message: '当前原生客户端暂不支持分享图片，请更新安装包',
+        };
+      } else {
+        shareFeedback.value = {
+          type: 'error',
+          message: '调起系统分享失败，请重试',
+        };
+      }
+      return;
+    }
+
     const a = document.createElement('a');
     a.href = dataUrl;
-    a.download = `chronolog-${note.id}.png`;
+    a.download = fileName;
     document.body.appendChild(a);
     a.click();
     document.body.removeChild(a);
+    shareFeedback.value = {
+      type: 'success',
+      message: '已生成并开始下载 PNG 图片',
+    };
+  } catch (err) {
+    console.warn('导出分享卡片 PNG 失败:', err);
+    shareFeedback.value = {
+      type: 'error',
+      message: '导出 PNG 图片失败，请重试',
+    };
   } finally {
     exporting.value = false;
   }

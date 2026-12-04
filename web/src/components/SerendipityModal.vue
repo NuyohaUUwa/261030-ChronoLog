@@ -5,16 +5,23 @@
       class="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/65 backdrop-blur-sm"
       @click.self="uiStore.closeSerendipity"
     >
-      <div class="cl-card-solid rounded-3xl w-full max-w-lg overflow-hidden shadow-2xl border cl-border">
+      <div
+        class="cl-card-solid rounded-3xl w-full max-w-lg overflow-hidden shadow-2xl border cl-border"
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="serendipity-modal-title"
+      >
         <!-- 顶部标题 -->
         <div class="px-5 py-4 cl-card-header flex items-center justify-between">
           <div class="flex items-center space-x-2">
             <span class="text-lg">🎲</span>
-            <h3 class="text-sm font-semibold cl-text">时光记忆盲盒</h3>
+            <h3 id="serendipity-modal-title" class="text-sm font-semibold cl-text">时光记忆盲盒</h3>
           </div>
           <button
+            type="button"
             @click="uiStore.closeSerendipity"
             class="p-1.5 rounded-lg cl-text-muted hover:cl-text cl-subtle transition-colors"
+            aria-label="关闭"
           >
             <X class="w-4 h-4" />
           </button>
@@ -23,7 +30,7 @@
         <div class="p-6 max-h-[82vh] overflow-y-auto">
           <!-- 开盒动画态 -->
           <div v-if="opening" class="py-12 text-center space-y-4">
-            <div class="w-16 h-16 mx-auto rounded-2xl bg-gradient-to-tr from-brand-500 to-teal-400 flex items-center justify-center text-3xl text-white shadow-lg animate-bounce">
+            <div class="w-16 h-16 mx-auto rounded-2xl bg-gradient-to-tr from-brand-500 to-teal-400 flex items-center justify-center text-3xl text-white shadow-lg animate-pulse">
               🎁
             </div>
             <div class="space-y-1">
@@ -143,7 +150,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue';
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { useRouter, useRoute } from 'vue-router';
 import { marked } from 'marked';
 import DOMPurify from 'dompurify';
@@ -161,15 +168,56 @@ const notesStore = useNotesStore();
 const opening = ref(false);
 const errorMsg = ref('');
 const result = ref<SerendipityResponse | null>(null);
+let previousBodyOverflow: string | null = null;
+
+function handleKeydown(event: KeyboardEvent) {
+  if (event.key === 'Escape') {
+    uiStore.closeSerendipity();
+  }
+}
+
+function lockModalInteractions() {
+  if (typeof window !== 'undefined') {
+    window.addEventListener('keydown', handleKeydown);
+  }
+  if (typeof document !== 'undefined' && previousBodyOverflow === null) {
+    previousBodyOverflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+  }
+}
+
+function releaseModalInteractions() {
+  if (typeof window !== 'undefined') {
+    window.removeEventListener('keydown', handleKeydown);
+  }
+  if (typeof document !== 'undefined' && previousBodyOverflow !== null) {
+    document.body.style.overflow = previousBodyOverflow;
+    previousBodyOverflow = null;
+  }
+}
 
 watch(
   () => uiStore.showSerendipity,
   (isOpen) => {
     if (isOpen) {
+      lockModalInteractions();
       drawBlindBox();
+    } else {
+      releaseModalInteractions();
     }
   }
 );
+
+onMounted(() => {
+  if (uiStore.showSerendipity) {
+    lockModalInteractions();
+    drawBlindBox();
+  }
+});
+
+onBeforeUnmount(() => {
+  releaseModalInteractions();
+});
 
 async function drawBlindBox() {
   opening.value = true;

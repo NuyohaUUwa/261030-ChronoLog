@@ -25,20 +25,59 @@
 
     <!-- 结果列表 -->
     <div class="space-y-4">
-      <div class="flex items-center justify-between text-xs cl-text-muted px-1">
-        <span>检索结果 (共 {{ notesStore.total }} 条)</span>
+      <div class="flex items-center justify-between flex-wrap gap-2 text-xs cl-text-muted px-1">
+        <div class="flex items-center flex-wrap gap-2">
+          <span>检索结果 (共 {{ notesStore.total }} 条)</span>
+          <span
+            v-if="notesStore.selectedDate"
+            class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full cl-accent-soft border border-brand-500/30 font-medium"
+          >
+            日期: {{ notesStore.selectedDate }}
+          </span>
+          <span
+            v-if="notesStore.selectedTag"
+            class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full cl-accent-soft border border-brand-500/30 font-medium"
+          >
+            #{{ notesStore.selectedTag }}
+          </span>
+          <span
+            v-if="notesStore.searchKeyword"
+            class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full cl-accent-soft border border-brand-500/30 font-medium"
+          >
+            "{{ notesStore.searchKeyword }}"
+          </span>
+        </div>
         <button
-          v-if="notesStore.searchKeyword || notesStore.selectedTag"
+          v-if="notesStore.searchKeyword || notesStore.selectedTag || notesStore.selectedDate"
+          type="button"
           @click="clearSearch"
-          class="cl-accent-text hover:underline font-medium"
+          class="cl-accent-text hover:underline font-medium shrink-0"
         >
           清空搜索条件
         </button>
       </div>
 
+      <!-- 检索失败但已有结果时的浮动警告条 -->
+      <div
+        v-if="notesStore.errorMessage && notesStore.notes.length > 0"
+        class="bg-amber-500/15 border border-amber-500/30 rounded-xl px-4 py-2.5 flex items-center justify-between text-xs text-amber-700 dark:text-amber-300"
+      >
+        <div class="flex items-center space-x-2">
+          <AlertTriangle class="w-4 h-4 text-amber-500 shrink-0" />
+          <span>{{ notesStore.errorMessage }}</span>
+        </div>
+        <button
+          type="button"
+          @click="notesStore.retryFetch()"
+          class="underline font-medium hover:opacity-80 shrink-0 ml-2"
+        >
+          重试检索
+        </button>
+      </div>
+
       <!-- 异常提示横幅 -->
       <div
-        v-if="notesStore.errorMessage"
+        v-else-if="notesStore.errorMessage && notesStore.notes.length === 0"
         class="bg-red-500/10 border border-red-500/30 rounded-2xl p-6 text-center space-y-3"
       >
         <AlertTriangle class="w-8 h-8 text-red-500 mx-auto" />
@@ -82,7 +121,7 @@
 </template>
 
 <script setup lang="ts">
-import { ref, onMounted } from 'vue';
+import { ref, watch, onMounted } from 'vue';
 import { Search, AlertTriangle, RotateCcw } from 'lucide-vue-next';
 import { useNotesStore } from '../stores/notes';
 import NoteCard from '../components/NoteCard.vue';
@@ -90,6 +129,13 @@ import TagFilterBar from '../components/TagFilterBar.vue';
 
 const notesStore = useNotesStore();
 const keywordInput = ref(notesStore.searchKeyword);
+
+watch(
+  () => notesStore.searchKeyword,
+  (next) => {
+    keywordInput.value = next;
+  }
+);
 
 onMounted(() => {
   notesStore.fetchNotes();

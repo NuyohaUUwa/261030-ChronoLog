@@ -36,6 +36,7 @@
       <!-- 切换登录 / 注册 -->
       <div class="flex rounded-xl cl-subtle p-1">
         <button
+          type="button"
           @click="isRegister = false"
           class="flex-1 py-1.5 rounded-lg text-xs font-semibold transition-all"
           :class="!isRegister ? 'cl-card-solid cl-text shadow-sm' : 'cl-text-muted hover:cl-text'"
@@ -43,6 +44,7 @@
           登录
         </button>
         <button
+          type="button"
           @click="isRegister = true"
           class="flex-1 py-1.5 rounded-lg text-xs font-semibold transition-all"
           :class="isRegister ? 'cl-card-solid cl-text shadow-sm' : 'cl-text-muted hover:cl-text'"
@@ -54,11 +56,13 @@
       <!-- 表单 -->
       <form @submit.prevent="handleSubmit" class="space-y-4">
         <div>
-          <label class="block text-xs font-medium cl-text-secondary mb-1">邮箱地址</label>
+          <label for="login-email" class="block text-xs font-medium cl-text-secondary mb-1">邮箱地址</label>
           <div class="relative">
             <input
+              id="login-email"
               v-model="email"
               type="email"
+              autocomplete="email"
               required
               placeholder="user@example.com"
               class="w-full pl-10 pr-4 py-2.5 cl-input rounded-xl text-sm outline-none transition-all"
@@ -68,11 +72,13 @@
         </div>
 
         <div>
-          <label class="block text-xs font-medium cl-text-secondary mb-1">密码</label>
+          <label for="login-password" class="block text-xs font-medium cl-text-secondary mb-1">密码</label>
           <div class="relative">
             <input
+              id="login-password"
               v-model="password"
               type="password"
+              :autocomplete="isRegister ? 'new-password' : 'current-password'"
               required
               minlength="6"
               placeholder="至少 6 位密码"
@@ -83,11 +89,13 @@
         </div>
 
         <div v-if="isRegister">
-          <label class="block text-xs font-medium cl-text-secondary mb-1">管理员初始化密钥 (普通用户免填)</label>
+          <label for="login-admin-key" class="block text-xs font-medium cl-text-secondary mb-1">管理员初始化密钥 (普通用户免填)</label>
           <div class="relative">
             <input
+              id="login-admin-key"
               v-model="adminKey"
               type="password"
+              autocomplete="off"
               placeholder="普通用户留空；管理员请输入部署密钥"
               class="w-full pl-10 pr-4 py-2.5 cl-input rounded-xl text-sm outline-none transition-all"
             />

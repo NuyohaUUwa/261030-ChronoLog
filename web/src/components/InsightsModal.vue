@@ -5,25 +5,34 @@
       class="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/65 backdrop-blur-sm"
       @click.self="uiStore.closeInsights"
     >
-      <div class="cl-card-solid rounded-3xl w-full max-w-2xl overflow-hidden shadow-2xl border cl-border">
+      <div
+        class="cl-card-solid rounded-3xl w-full max-w-2xl overflow-hidden shadow-2xl border cl-border"
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="insights-modal-title"
+      >
         <!-- 弹窗头部 -->
         <div class="px-5 py-4 cl-card-header flex items-center justify-between">
           <div class="flex items-center space-x-2">
             <Sparkles class="w-4 h-4 cl-accent-text" />
-            <h3 class="text-sm font-semibold cl-text">足迹能量站 & 成就徽章馆</h3>
+            <h3 id="insights-modal-title" class="text-sm font-semibold cl-text">足迹能量站 & 成就徽章馆</h3>
           </div>
           <div class="flex items-center space-x-1.5">
             <button
+              type="button"
               @click="calendarStore.fetchInsights()"
               :disabled="calendarStore.insightsLoading"
               class="p-1.5 rounded-lg cl-text-muted hover:cl-text cl-subtle transition-colors"
               title="刷新统计"
+              aria-label="刷新统计"
             >
               <RotateCcw class="w-3.5 h-3.5" :class="{ 'animate-spin': calendarStore.insightsLoading }" />
             </button>
             <button
+              type="button"
               @click="uiStore.closeInsights"
               class="p-1.5 rounded-lg cl-text-muted hover:cl-text cl-subtle transition-colors"
+              aria-label="关闭"
             >
               <X class="w-4 h-4" />
             </button>
@@ -211,7 +220,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue';
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import {
   Sparkles,
   X,
@@ -231,16 +240,58 @@ import { getMoodMeta } from '../utils/moods';
 const uiStore = useUiStore();
 const calendarStore = useCalendarStore();
 const selectedBadge = ref<InsightBadge | null>(null);
+let previousBodyOverflow: string | null = null;
+
+function handleKeydown(event: KeyboardEvent) {
+  if (event.key === 'Escape') {
+    uiStore.closeInsights();
+  }
+}
+
+function lockModalInteractions() {
+  if (typeof window !== 'undefined') {
+    window.addEventListener('keydown', handleKeydown);
+  }
+  if (typeof document !== 'undefined' && previousBodyOverflow === null) {
+    previousBodyOverflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+  }
+}
+
+function releaseModalInteractions() {
+  if (typeof window !== 'undefined') {
+    window.removeEventListener('keydown', handleKeydown);
+  }
+  if (typeof document !== 'undefined' && previousBodyOverflow !== null) {
+    document.body.style.overflow = previousBodyOverflow;
+    previousBodyOverflow = null;
+  }
+}
 
 watch(
   () => uiStore.showInsights,
   (isOpen) => {
     if (isOpen) {
+      lockModalInteractions();
       selectedBadge.value = null;
       calendarStore.fetchInsights();
+    } else {
+      releaseModalInteractions();
     }
   }
 );
+
+onMounted(() => {
+  if (uiStore.showInsights) {
+    lockModalInteractions();
+    selectedBadge.value = null;
+    calendarStore.fetchInsights();
+  }
+});
+
+onBeforeUnmount(() => {
+  releaseModalInteractions();
+});
 
 const insights = computed(() => calendarStore.insights);
 

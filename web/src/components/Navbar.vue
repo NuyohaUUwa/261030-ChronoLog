@@ -67,6 +67,7 @@
           @click="uiStore.openFocusPod()"
           class="px-2.5 py-1.5 rounded-xl text-xs font-medium cl-subtle cl-text-secondary border cl-border-soft hover:border-brand-400 hover:cl-accent-text transition-all flex items-center space-x-1"
           title="打开沉浸式心流专注舱"
+          aria-label="打开心流专注舱"
         >
           <span>🎧</span>
           <span class="hidden lg:inline">心流舱</span>
@@ -77,6 +78,7 @@
           @click="uiStore.openInsights()"
           class="px-2.5 py-1.5 rounded-xl text-xs font-medium cl-subtle cl-text-secondary border cl-border-soft hover:border-brand-400 hover:cl-accent-text transition-all flex items-center space-x-1"
           title="打开足迹能量站与成就徽章馆"
+          aria-label="打开足迹能量站"
         >
           <span>✨</span>
           <span class="hidden lg:inline">能量站</span>
@@ -108,6 +110,7 @@
           @click="themeStore.cycleTheme()"
           class="xl:hidden px-2 py-1.5 rounded-xl text-xs font-medium cl-subtle cl-text-secondary border cl-border-soft hover:border-brand-400 transition-all flex items-center space-x-1"
           :title="`当前主题：${themeStore.currentOption.label}（点击切换）`"
+          aria-label="切换界面主题"
         >
           <span>{{ themeStore.currentOption.icon }}</span>
           <span class="hidden sm:inline text-[11px]">{{ themeStore.currentOption.shortLabel }}</span>
@@ -133,8 +136,10 @@
         </div>
 
         <button
+          type="button"
           @click="authStore.logout"
           title="退出登录"
+          aria-label="退出登录"
           class="p-2 cl-text-muted hover:text-red-500 hover:bg-red-500/10 rounded-lg transition-colors"
         >
           <LogOut class="w-4 h-4" />

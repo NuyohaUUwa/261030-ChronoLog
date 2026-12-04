@@ -568,4 +568,22 @@ export default {
       is_disabled: boolean;
     }>('/system/users/quota', data);
   },
+
+  // 系统维护与健康检查
+  rebuildIndex(email?: string) {
+    return apiClient.post<{
+      status: string;
+      users_rebuilt: number;
+      notes_rebuilt: number;
+      message?: string;
+    }>('/system/rebuild-index', email ? { email } : {});
+  },
+  checkHealth() {
+    return apiClient.get<{
+      status: string;
+      time: string;
+      ai_mode: string;
+      notifications_mode: string;
+    }>('/health');
+  },
 };

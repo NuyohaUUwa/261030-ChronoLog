@@ -139,6 +139,17 @@
     transition: background-color 0.25s ease, color 0.25s ease;
   }
 
+  @media (max-width: 767px) {
+    body {
+      background-attachment: scroll;
+    }
+  }
+
+  :focus-visible {
+    outline: 2px solid var(--cl-accent);
+    outline-offset: 2px;
+  }
+
   input,
   textarea,
   select {
@@ -329,5 +340,29 @@ select.cl-input option {
 @media (min-width: 768px) {
   .cl-main-safe-pad {
     padding-bottom: 2rem;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  html {
+    scroll-behavior: auto;
+  }
+
+  body,
+  .transition,
+  .transition-all,
+  .transition-colors,
+  .transition-opacity,
+  .transition-transform,
+  .transition-shadow {
+    transition-duration: 120ms;
+  }
+
+  .animate-pulse {
+    animation: none;
+  }
+
+  .animate-spin {
+    animation-duration: 1.8s;
   }
 }

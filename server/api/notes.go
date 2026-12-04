@@ -100,6 +100,143 @@ func normalizeUnlockAt(raw string, loc *time.Location) (string, error) {
 	return "", errors.New("unlock_at 时间格式无效，请使用 RFC3339 或 YYYY-MM-DD 格式")
 }
 
+type validationError struct {
+	message string
+}
+
+func (e validationError) Error() string {
+	return e.message
+}
+
+const maxRemindersPerNote = 20
+
+func normalizeReminderTimestamp(raw string, loc *time.Location) (string, error) {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" {
+		return "", validationError{message: "提醒时间不能为空"}
+	}
+	if loc == nil {
+		loc = time.Local
+	}
+	if parsed, err := time.Parse(time.RFC3339Nano, trimmed); err == nil {
+		return parsed.In(loc).Format(time.RFC3339), nil
+	}
+	if parsed, ok := storage.ParseTimestampFlexible(trimmed, loc); ok {
+		return parsed.In(loc).Format(time.RFC3339), nil
+	}
+	return "", validationError{message: "提醒时间格式无效，请使用 RFC3339 或 YYYY-MM-DDTHH:mm 格式"}
+}
+
+func isValidNotificationStatus(status string) bool {
+	return status == "pending" || status == "sent" || status == "failed"
+}
+
+func normalizeUpdateReminders(reminders []storage.Reminder, existing []storage.Reminder, loc *time.Location) ([]storage.Reminder, error) {
+	if len(reminders) > maxRemindersPerNote {
+		return nil, validationError{message: fmt.Sprintf("单条笔记最多支持 %d 条提醒待办", maxRemindersPerNote)}
+	}
+	if loc == nil {
+		loc = time.Local
+	}
+
+	existingByID := make(map[string]storage.Reminder, len(existing))
+	for _, ex := range existing {
+		if id := strings.TrimSpace(ex.ID); id != "" {
+			existingByID[id] = ex
+		}
+	}
+
+	normalized := make([]storage.Reminder, 0, len(reminders))
+	seenIDs := make(map[string]struct{}, len(reminders))
+
+	for _, r := range reminders {
+		title := strings.TrimSpace(r.Title)
+		if title == "" {
+			return nil, validationError{message: "提醒标题不能为空"}
+		}
+		if utf8.RuneCountInString(title) > 120 {
+			return nil, validationError{message: "提醒标题长度不能超过 120 个字符"}
+		}
+
+		remindAt, err := normalizeReminderTimestamp(r.RemindAt, loc)
+		if err != nil {
+			return nil, err
+		}
+
+		status := strings.ToLower(strings.TrimSpace(r.Status))
+		if status == "" {
+			status = "pending"
+		}
+		switch status {
+		case "pending", "completed", "cancelled":
+		default:
+			return nil, validationError{message: fmt.Sprintf("不支持的待办状态: %s", r.Status)}
+		}
+
+		reason := strings.TrimSpace(r.Reason)
+		if utf8.RuneCountInString(reason) > 200 {
+			return nil, validationError{message: "提醒备注长度不能超过 200 个字符"}
+		}
+
+		id := strings.TrimSpace(r.ID)
+		isNew := false
+		var matched storage.Reminder
+		if id == "" {
+			id = storage.GenerateReminderID()
+			isNew = true
+		} else {
+			if _, dup := seenIDs[id]; dup {
+				return nil, validationError{message: fmt.Sprintf("提醒 ID 重复: %s", id)}
+			}
+			ex, ok := existingByID[id]
+			if !ok {
+				isNew = true
+			} else {
+				matched = ex
+			}
+		}
+		seenIDs[id] = struct{}{}
+
+		var notifStatus string
+		var notifRetries int
+
+		if isNew {
+			notifStatus = "pending"
+			notifRetries = 0
+		} else {
+			exRemindAt := strings.TrimSpace(matched.RemindAt)
+			if normExTime, err := normalizeReminderTimestamp(exRemindAt, loc); err == nil {
+				exRemindAt = normExTime
+			}
+			remindAtUnchanged := exRemindAt == remindAt
+
+			if !remindAtUnchanged && status == "pending" {
+				notifStatus = "pending"
+				notifRetries = 0
+			} else {
+				notifStatus = strings.TrimSpace(matched.NotificationStatus)
+				notifRetries = matched.NotificationRetries
+				if !isValidNotificationStatus(notifStatus) {
+					notifStatus = "pending"
+					notifRetries = 0
+				}
+			}
+		}
+
+		normalized = append(normalized, storage.Reminder{
+			ID:                  id,
+			Title:               title,
+			RemindAt:            remindAt,
+			Status:              status,
+			NotificationStatus:  notifStatus,
+			NotificationRetries: notifRetries,
+			Reason:              reason,
+		})
+	}
+
+	return normalized, nil
+}
+
 func normalizeMood(raw string) (string, error) {
 	trimmed := strings.TrimSpace(raw)
 	if utf8.RuneCountInString(trimmed) > 64 {
@@ -418,6 +555,15 @@ func (h *NotesHandler) UpdateNote(c *gin.Context) {
 			return storage.ErrRevisionConflict
 		}
 
+		var normalizedReminders []storage.Reminder
+		if req.Reminders != nil {
+			var err error
+			normalizedReminders, err = normalizeUpdateReminders(*req.Reminders, note.Reminders, userLoc)
+			if err != nil {
+				return err
+			}
+		}
+
 		note.UserEdited = true
 		if req.PolishedContent != nil {
 			note.PolishedContent = *req.PolishedContent
@@ -426,7 +572,7 @@ func (h *NotesHandler) UpdateNote(c *gin.Context) {
 			note.Tags = *req.Tags
 		}
 		if req.Reminders != nil {
-			note.Reminders = *req.Reminders
+			note.Reminders = normalizedReminders
 		}
 		if nextUnlockAt != nil {
 			note.UnlockAt = *nextUnlockAt
@@ -438,6 +584,11 @@ func (h *NotesHandler) UpdateNote(c *gin.Context) {
 	}, userLoc)
 
 	if err != nil {
+		var vErr validationError
+		if errors.As(err, &vErr) {
+			c.JSON(http.StatusBadRequest, gin.H{"error": gin.H{"code": "INVALID_PARAMS", "message": vErr.Error()}})
+			return
+		}
 		if errors.Is(err, storage.ErrRevisionConflict) {
 			c.JSON(http.StatusConflict, gin.H{"error": gin.H{"code": "REVISION_CONFLICT", "message": "笔记已被修改，请刷新后重试"}})
 			return

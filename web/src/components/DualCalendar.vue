@@ -10,23 +10,29 @@
       </div>
       <div class="flex items-center space-x-1">
         <button
+          type="button"
           @click="prevMonth"
           class="p-1 rounded-lg hover:bg-slate-200/60 dark:hover:bg-slate-700/60 cl-text-muted hover:cl-text transition-colors"
           title="上个月"
+          aria-label="上个月"
         >
           <ChevronLeft class="w-4 h-4" />
         </button>
         <button
+          type="button"
           @click="resetToday"
           class="px-2 py-0.5 rounded text-xs cl-text-muted hover:bg-slate-200/60 dark:hover:bg-slate-700/60 transition-colors"
           title="回到今天"
+          aria-label="回到今天"
         >
           今天
         </button>
         <button
+          type="button"
           @click="nextMonth"
           class="p-1 rounded-lg hover:bg-slate-200/60 dark:hover:bg-slate-700/60 cl-text-muted hover:cl-text transition-colors"
           title="下个月"
+          aria-label="下个月"
         >
           <ChevronRight class="w-4 h-4" />
         </button>
@@ -46,11 +52,17 @@
 
     <!-- 日期网格 -->
     <div class="grid grid-cols-7 gap-1">
-      <div
+      <button
         v-for="(day, idx) in daysInMonth"
         :key="idx"
+        type="button"
+        :disabled="!day.dateStr"
+        :tabindex="day.dateStr ? 0 : -1"
+        :aria-hidden="!day.dateStr ? 'true' : undefined"
+        :aria-label="day.dateStr ? `${day.dateStr}${day.hasNote ? ' 有记录' : ''}${day.hasReminder ? ' 有待办' : ''}` : undefined"
+        :aria-pressed="day.dateStr ? notesStore.selectedDate === day.dateStr : undefined"
         @click="day.dateStr && selectDate(day.dateStr)"
-        class="relative aspect-square flex flex-col items-center justify-center rounded-xl text-xs transition-all cursor-pointer select-none"
+        class="relative w-full aspect-square flex flex-col items-center justify-center rounded-xl text-xs transition-all cursor-pointer select-none"
         :class="[
           !day.dateStr ? 'opacity-0 cursor-default pointer-events-none' : '',
           notesStore.selectedDate === day.dateStr
@@ -77,7 +89,7 @@
             title="当日有待办提醒"
           ></span>
         </div>
-      </div>
+      </button>
     </div>
 
     <!-- 图例 -->
@@ -92,6 +104,7 @@
       </div>
       <button
         v-if="notesStore.selectedDate"
+        type="button"
         @click="notesStore.clearFilters"
         class="cl-accent-text hover:underline font-medium"
       >
