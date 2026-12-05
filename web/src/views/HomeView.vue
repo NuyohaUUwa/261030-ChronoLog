@@ -1,14 +1,20 @@
 <template>
   <div class="max-w-5xl mx-auto px-4 py-4 md:py-6 pb-28 md:pb-6">
+    <PageHeader
+      title="随手记事"
+      subtitle="快速记录想法、代码与待办，按标签与关键词检索"
+    />
+
     <!-- 旧版本地未分域数据迁移确认卡片 -->
     <section
       v-if="legacyMigrationInfo?.hasAny"
-      class="mb-4 cl-card rounded-2xl p-4 border-sky-500/35 bg-sky-500/[0.06] space-y-3"
+      aria-label="旧版离线数据迁移"
+      class="mb-4 cl-card cl-alert-info rounded-[var(--cl-radius-outer)] border p-4 space-y-3"
     >
       <div class="space-y-1">
-        <h3 class="text-sm font-semibold cl-text">
-          检测到旧版本地离线数据（{{ legacyMigrationInfo.outboxCount }} 条草稿）
-        </h3>
+        <h2 class="text-sm font-semibold cl-text">
+          检测到旧版本地离线数据（<span class="cl-tabular">{{ legacyMigrationInfo.outboxCount }}</span> 条草稿）
+        </h2>
         <p class="text-xs cl-text-secondary leading-relaxed">
           是否归属当前服务端
           <span class="font-mono font-medium cl-text break-all">{{ currentServerUrl || '当前实例' }}</span>
@@ -18,7 +24,7 @@
       <div
         v-if="migrationError"
         role="alert"
-        class="px-3 py-2 rounded-xl bg-red-500/10 border border-red-500/25 text-xs text-red-600 dark:text-red-300"
+        class="cl-alert-danger px-3 py-2 rounded-[var(--cl-radius-control)] border text-xs break-words"
       >
         {{ migrationError }}
       </div>
@@ -26,14 +32,14 @@
         <button
           type="button"
           @click="confirmAdoptLegacyData"
-          class="px-3.5 py-1.5 rounded-lg text-xs font-medium bg-brand-600 hover:bg-brand-700 text-white transition-colors"
+          class="cl-btn-primary cl-touch-target px-3.5 py-2 md:py-1.5 rounded-[var(--cl-radius-control)] text-xs font-medium"
         >
-          确认迁移
+          确认迁移数据
         </button>
         <button
           type="button"
           @click="confirmDiscardLegacyData"
-          class="px-3.5 py-1.5 rounded-lg text-xs font-medium cl-card-solid cl-text-secondary border cl-border hover:border-red-400 hover:text-red-600 dark:hover:text-red-300 transition-colors"
+          class="cl-btn-secondary cl-touch-target px-3.5 py-2 md:py-1.5 rounded-[var(--cl-radius-control)] text-xs font-medium"
         >
           丢弃旧数据
         </button>
@@ -43,13 +49,13 @@
     <div
       v-else-if="migrationNotice"
       role="status"
-      class="mb-4 px-3.5 py-2 rounded-xl bg-emerald-500/10 border border-emerald-500/25 text-xs text-emerald-700 dark:text-emerald-300 flex items-center justify-between gap-2"
+      class="cl-alert-success mb-4 px-3.5 py-2 rounded-[var(--cl-radius-inner)] border text-xs flex items-center justify-between gap-2"
     >
-      <span>{{ migrationNotice }}</span>
+      <span class="break-words">{{ migrationNotice }}</span>
       <button
         type="button"
         @click="migrationNotice = ''"
-        class="underline font-medium hover:opacity-80 shrink-0"
+        class="cl-btn-ghost cl-touch-target px-2 py-1 rounded-[var(--cl-radius-control)] underline font-medium shrink-0"
       >
         关闭
       </button>
@@ -57,36 +63,39 @@
 
     <!-- 极简双栏主工作区：左侧仅标签树，右侧搜索 + 快录 + 时间流 -->
     <div class="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
-      <aside class="hidden lg:block lg:col-span-3 lg:sticky lg:top-20">
+      <aside class="hidden lg:block lg:col-span-3 lg:sticky lg:top-20" aria-label="标签筛选侧边栏">
         <TagTree />
       </aside>
 
-      <main class="lg:col-span-9 space-y-4 min-w-0">
+      <section class="lg:col-span-9 space-y-4 min-w-0" aria-label="随手记事工作台">
         <!-- 顶部集成精简搜索栏 + 移动端/平板折叠标签筛选按钮 -->
         <div class="space-y-2.5">
           <div class="flex items-center gap-2">
             <form @submit.prevent="handleSearch" class="relative flex-1 min-w-0">
-              <Search class="w-4 h-4 cl-text-muted absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+              <Search
+                class="w-4 h-4 cl-text-muted absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none"
+                aria-hidden="true"
+              />
               <input
                 v-model="keywordInput"
                 type="text"
                 aria-label="全文检索笔记关键词"
                 placeholder="搜索笔记关键词..."
-                class="w-full h-10 pl-10 pr-20 cl-card rounded-xl text-sm cl-text placeholder:text-[var(--cl-text-muted)] placeholder:opacity-80 outline-none focus:border-brand-500 transition-colors"
+                class="w-full min-h-[44px] md:min-h-0 md:h-10 pl-10 pr-24 cl-input rounded-[var(--cl-radius-inner)] text-sm outline-none"
               />
-              <div class="absolute right-1.5 top-1/2 -translate-y-1/2 flex items-center gap-0.5">
+              <div class="absolute right-1 top-1/2 -translate-y-1/2 flex items-center gap-0.5">
                 <button
                   v-if="keywordInput || notesStore.searchKeyword"
                   type="button"
                   @click="clearKeyword"
                   aria-label="清空搜索词"
-                  class="p-1.5 rounded-lg cl-text-muted hover:cl-text transition-colors"
+                  class="cl-btn-ghost cl-touch-target p-2 md:p-1.5 rounded-[var(--cl-radius-control)] cl-text-muted hover:cl-text inline-flex items-center justify-center"
                 >
-                  <X class="w-3.5 h-3.5" />
+                  <X class="w-4 h-4 md:w-3.5 md:h-3.5" aria-hidden="true" />
                 </button>
                 <button
                   type="submit"
-                  class="px-2.5 py-1 rounded-lg text-xs font-medium cl-subtle cl-text-secondary hover:cl-text transition-colors"
+                  class="cl-btn-secondary cl-touch-target px-2.5 py-1.5 md:py-1 rounded-[var(--cl-radius-control)] text-xs font-medium"
                 >
                   搜索
                 </button>
@@ -99,20 +108,39 @@
               @click="showMobileTags = !showMobileTags"
               :aria-expanded="showMobileTags"
               aria-label="展开或收起标签筛选"
-              class="lg:hidden shrink-0 h-10 px-3 rounded-xl cl-card text-xs font-medium inline-flex items-center gap-1.5 transition-colors"
-              :class="showMobileTags || notesStore.selectedTag ? 'cl-accent-text border-brand-500/40' : 'cl-text-secondary'"
+              class="lg:hidden cl-btn-secondary cl-touch-target shrink-0 min-h-[44px] md:h-10 px-3 rounded-[var(--cl-radius-inner)] text-xs font-medium inline-flex items-center gap-1.5"
+              :class="showMobileTags || notesStore.selectedTag ? 'cl-accent-soft cl-border-strong' : ''"
             >
-              <TagIcon class="w-3.5 h-3.5" />
-              <span>标签</span>
+              <TagIcon class="w-3.5 h-3.5" aria-hidden="true" />
+              <span>标签筛选</span>
               <span
                 v-if="notesStore.selectedTag"
-                class="w-1.5 h-1.5 rounded-full bg-brand-600"
+                class="w-2 h-2 rounded-full"
+                style="background-color: var(--cl-accent)"
+                aria-hidden="true"
               ></span>
             </button>
           </div>
 
-          <!-- 移动端折叠标签树抽屉 -->
-          <div v-if="showMobileTags" class="lg:hidden">
+          <!-- 移动端折叠标签树抽屉（支持 Esc 关闭） -->
+          <div
+            v-if="showMobileTags"
+            role="region"
+            aria-label="标签筛选面板"
+            class="lg:hidden space-y-2"
+          >
+            <div class="flex items-center justify-between px-1">
+              <span class="text-xs font-medium cl-text-muted">按标签筛选（按 Esc 收起）</span>
+              <button
+                type="button"
+                @click="showMobileTags = false"
+                aria-label="收起标签筛选"
+                class="cl-btn-ghost cl-touch-target px-2 py-1 rounded-[var(--cl-radius-control)] text-xs cl-text-muted hover:cl-text inline-flex items-center gap-1"
+              >
+                <X class="w-3.5 h-3.5" aria-hidden="true" />
+                <span>收起</span>
+              </button>
+            </div>
             <TagTree @select="showMobileTags = false" />
           </div>
 
@@ -120,48 +148,48 @@
           <div v-if="hasActiveFilters" class="flex items-center flex-wrap gap-1.5 text-xs">
             <span
               v-if="notesStore.searchKeyword"
-              class="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg cl-accent-soft border border-brand-500/25 font-medium"
+              class="cl-accent-soft inline-flex items-center gap-1 pl-2.5 pr-1 py-0.5 rounded-[var(--cl-radius-control)] border cl-border font-medium max-w-full"
             >
-              <Search class="w-3 h-3" />
-              <span>"{{ notesStore.searchKeyword }}"</span>
+              <Search class="w-3 h-3 shrink-0" aria-hidden="true" />
+              <span class="truncate max-w-[180px]">"{{ notesStore.searchKeyword }}"</span>
               <button
                 type="button"
                 @click="clearKeyword"
                 aria-label="清除关键词筛选"
-                class="ml-0.5 hover:opacity-75"
+                class="cl-btn-ghost cl-touch-target p-1 rounded-[var(--cl-radius-control)] inline-flex items-center justify-center"
               >
-                <X class="w-3 h-3" />
+                <X class="w-3.5 h-3.5" aria-hidden="true" />
               </button>
             </span>
 
             <span
               v-if="notesStore.selectedTag"
-              class="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg cl-accent-soft border border-brand-500/25 font-medium"
+              class="cl-accent-soft inline-flex items-center gap-1 pl-2.5 pr-1 py-0.5 rounded-[var(--cl-radius-control)] border cl-border font-medium max-w-full"
             >
-              <span>#{{ notesStore.selectedTag }}</span>
+              <span class="truncate max-w-[180px]">#{{ notesStore.selectedTag }}</span>
               <button
                 type="button"
                 @click="notesStore.setSelectedTag('')"
                 aria-label="清除标签筛选"
-                class="ml-0.5 hover:opacity-75"
+                class="cl-btn-ghost cl-touch-target p-1 rounded-[var(--cl-radius-control)] inline-flex items-center justify-center"
               >
-                <X class="w-3 h-3" />
+                <X class="w-3.5 h-3.5" aria-hidden="true" />
               </button>
             </span>
 
             <span
               v-if="notesStore.selectedDate"
-              class="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg cl-accent-soft border border-brand-500/25 font-medium tabular-nums"
+              class="cl-accent-soft inline-flex items-center gap-1 pl-2.5 pr-1 py-0.5 rounded-[var(--cl-radius-control)] border cl-border font-medium cl-tabular"
             >
-              <CalendarIcon class="w-3 h-3" />
+              <CalendarIcon class="w-3 h-3 shrink-0" aria-hidden="true" />
               <span>{{ notesStore.selectedDate }}</span>
               <button
                 type="button"
                 @click="notesStore.setSelectedDate('')"
                 aria-label="清除日期筛选"
-                class="ml-0.5 hover:opacity-75"
+                class="cl-btn-ghost cl-touch-target p-1 rounded-[var(--cl-radius-control)] inline-flex items-center justify-center"
               >
-                <X class="w-3 h-3" />
+                <X class="w-3.5 h-3.5" aria-hidden="true" />
               </button>
             </span>
 
@@ -169,9 +197,9 @@
               v-if="activeFilterCount > 1"
               type="button"
               @click="clearAllFilters"
-              class="px-2 py-1 text-xs cl-text-muted hover:cl-text transition-colors"
+              class="cl-btn-ghost cl-touch-target px-2.5 py-1 rounded-[var(--cl-radius-control)] text-xs cl-text-muted hover:cl-text"
             >
-              清除全部
+              清除全部筛选
             </button>
           </div>
         </div>
@@ -180,10 +208,10 @@
         <div
           v-if="showNetworkRestoredBanner"
           role="status"
-          class="px-3.5 py-2 rounded-xl bg-emerald-500/10 border border-emerald-500/25 text-xs text-emerald-800 dark:text-emerald-200 flex items-center justify-between flex-wrap gap-2"
+          class="cl-alert-success px-3.5 py-2.5 rounded-[var(--cl-radius-inner)] border text-xs flex items-center justify-between flex-wrap gap-2"
         >
           <div class="flex items-center gap-2">
-            <Wifi class="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0" />
+            <Wifi class="w-4 h-4 shrink-0" aria-hidden="true" />
             <span class="font-medium">网络已恢复</span>
           </div>
           <div class="flex items-center flex-wrap gap-2">
@@ -191,7 +219,7 @@
               type="button"
               @click="handleRefreshAfterOnline"
               :disabled="notesStore.loading"
-              class="px-2.5 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 text-white font-medium transition-colors"
+              class="cl-btn-primary cl-touch-target px-3 py-1.5 md:py-1 rounded-[var(--cl-radius-control)] font-medium"
             >
               {{ notesStore.loading ? '刷新中...' : '刷新列表' }}
             </button>
@@ -200,17 +228,17 @@
               type="button"
               @click="handleSyncDraftsAfterOnline"
               :disabled="notesStore.syncingOutbox"
-              class="px-2.5 py-1 rounded-lg cl-card-solid cl-text border cl-border hover:border-emerald-500 disabled:opacity-50 font-medium transition-colors"
+              class="cl-btn-secondary cl-touch-target px-3 py-1.5 md:py-1 rounded-[var(--cl-radius-control)] font-medium"
             >
               {{ notesStore.syncingOutbox ? '同步中...' : '同步草稿' }}
             </button>
             <button
               type="button"
               @click="dismissNetworkRestoredBanner"
-              class="p-1 rounded-lg hover:bg-emerald-500/15 transition-colors"
+              class="cl-btn-ghost cl-touch-target p-1.5 rounded-[var(--cl-radius-control)] inline-flex items-center justify-center"
               aria-label="关闭网络恢复提示"
             >
-              <X class="w-3.5 h-3.5" />
+              <X class="w-3.5 h-3.5" aria-hidden="true" />
             </button>
           </div>
         </div>
@@ -219,32 +247,33 @@
         <div
           v-if="deepLinkNotice"
           role="alert"
-          class="px-3.5 py-2 rounded-xl bg-amber-500/12 border border-amber-500/30 text-xs text-amber-800 dark:text-amber-200 flex items-center justify-between gap-3"
+          class="cl-alert-warning px-3.5 py-2.5 rounded-[var(--cl-radius-inner)] border text-xs flex items-center justify-between gap-3"
         >
           <div class="flex items-center gap-2 min-w-0">
-            <AlertTriangle class="w-4 h-4 text-amber-600 dark:text-amber-400 shrink-0" />
+            <AlertTriangle class="w-4 h-4 shrink-0" aria-hidden="true" />
             <span class="break-words">{{ deepLinkNotice }}</span>
           </div>
           <button
             type="button"
             @click="deepLinkNotice = ''"
-            class="p-1 rounded-lg hover:bg-amber-500/15 shrink-0 transition-colors"
+            class="cl-btn-ghost cl-touch-target p-1.5 rounded-[var(--cl-radius-control)] shrink-0 inline-flex items-center justify-center"
             aria-label="关闭深链提示"
           >
-            <X class="w-3.5 h-3.5" />
+            <X class="w-3.5 h-3.5" aria-hidden="true" />
           </button>
         </div>
 
         <!-- 离线只读模式横幅 -->
         <div
           v-if="notesStore.offlineMode"
-          class="bg-sky-500/10 border border-sky-500/25 rounded-xl px-3.5 py-2.5 text-xs text-sky-800 dark:text-sky-200 space-y-0.5"
+          role="status"
+          class="cl-alert-info rounded-[var(--cl-radius-inner)] border px-3.5 py-2.5 text-xs space-y-0.5"
         >
           <div class="font-medium flex items-center gap-1.5">
-            <WifiOff class="w-3.5 h-3.5 shrink-0" />
-            <span>离线只读模式（缓存于 {{ formatOfflineTimestamp(notesStore.offlineCachedAt) }}）</span>
+            <WifiOff class="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+            <span class="cl-tabular">离线只读模式（缓存于 {{ formatOfflineTimestamp(notesStore.offlineCachedAt) }}）</span>
           </div>
-          <div class="text-[11px] opacity-85">
+          <div class="opacity-90">
             当前展示最近一次联网缓存，修改/删除暂不可用；新内容可暂存至离线草稿箱。
           </div>
         </div>
@@ -252,35 +281,40 @@
         <!-- 离线草稿箱卡片（仅存在待发草稿时展示） -->
         <section
           v-if="notesStore.outboxDrafts.length > 0"
-          class="cl-card rounded-2xl p-4 border-amber-500/30 bg-amber-500/[0.04] space-y-3"
+          aria-label="离线草稿箱"
+          class="cl-card rounded-[var(--cl-radius-outer)] p-4 space-y-3"
         >
           <div class="flex items-center justify-between flex-wrap gap-2">
             <div class="flex items-center gap-2 text-xs font-semibold cl-text">
-              <Inbox class="w-4 h-4 text-amber-600 dark:text-amber-400" />
-              <span>离线草稿箱（{{ notesStore.outboxDrafts.length }} 条待同步）</span>
+              <Inbox class="w-4 h-4 cl-accent-text shrink-0" aria-hidden="true" />
+              <span class="cl-tabular">离线草稿箱（{{ notesStore.outboxDrafts.length }} 条待同步）</span>
             </div>
             <button
               type="button"
               @click="notesStore.syncOutboxDrafts()"
               :disabled="notesStore.syncingOutbox"
-              class="px-3 py-1.5 rounded-lg text-xs font-medium bg-brand-600 hover:bg-brand-700 disabled:opacity-50 text-white transition-colors inline-flex items-center gap-1.5"
+              class="cl-btn-primary cl-touch-target px-3 py-1.5 rounded-[var(--cl-radius-control)] text-xs font-medium inline-flex items-center gap-1.5"
             >
-              <CloudUpload class="w-3.5 h-3.5" :class="{ 'animate-pulse': notesStore.syncingOutbox }" />
-              <span>{{ notesStore.syncingOutbox ? '同步中...' : '一键同步' }}</span>
+              <CloudUpload
+                class="w-3.5 h-3.5"
+                :class="{ 'animate-pulse': notesStore.syncingOutbox }"
+                aria-hidden="true"
+              />
+              <span>{{ notesStore.syncingOutbox ? '正在同步...' : '一键同步草稿' }}</span>
             </button>
           </div>
 
           <div
             v-if="notesStore.outboxSyncError"
             role="alert"
-            class="px-3 py-2 rounded-lg bg-red-500/10 border border-red-500/25 text-xs text-red-600 dark:text-red-300"
+            class="cl-alert-danger px-3 py-2 rounded-[var(--cl-radius-control)] border text-xs break-words"
           >
             {{ notesStore.outboxSyncError }}
           </div>
           <div
             v-if="notesStore.outboxSyncNotice"
             role="status"
-            class="px-3 py-2 rounded-lg bg-emerald-500/10 border border-emerald-500/25 text-xs text-emerald-700 dark:text-emerald-300"
+            class="cl-alert-success px-3 py-2 rounded-[var(--cl-radius-control)] border text-xs break-words"
           >
             {{ notesStore.outboxSyncNotice }}
           </div>
@@ -289,26 +323,26 @@
             <div
               v-for="draft in notesStore.outboxDrafts"
               :key="draft.localId"
-              class="rounded-xl p-3 cl-card-solid border cl-border-soft flex items-start justify-between gap-3"
+              class="rounded-[var(--cl-radius-inner)] p-3 cl-subtle border cl-border-soft flex items-start justify-between gap-3"
             >
               <div class="min-w-0 flex-1 space-y-1">
                 <p class="text-xs cl-text whitespace-pre-line break-words line-clamp-3">
                   {{ draft.rawContent }}
                 </p>
-                <div class="flex items-center flex-wrap gap-1.5 text-[11px] cl-text-muted tabular-nums">
+                <div class="flex items-center flex-wrap gap-1.5 text-xs cl-text-muted cl-tabular">
                   <span>{{ formatOfflineTimestamp(draft.createdAt) }}</span>
                   <span
                     v-if="draft.mood && getMoodMeta(draft.mood)"
-                    class="inline-flex items-center px-1.5 py-0.5 rounded-md text-[10px] border"
+                    class="inline-flex items-center px-1.5 py-0.5 rounded-[var(--cl-radius-control)] text-xs border"
                     :class="getMoodMeta(draft.mood)?.badgeClass"
                   >
                     {{ getMoodMeta(draft.mood)?.emoji }} {{ getMoodMeta(draft.mood)?.label }}
                   </span>
                   <span
                     v-if="draft.unlockAt"
-                    class="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md text-[10px] bg-amber-500/12 text-amber-700 dark:text-amber-300 border border-amber-500/25"
+                    class="cl-alert-warning inline-flex items-center gap-1 px-1.5 py-0.5 rounded-[var(--cl-radius-control)] text-xs border"
                   >
-                    <Hourglass class="w-2.5 h-2.5" />
+                    <Hourglass class="w-3 h-3" aria-hidden="true" />
                     <span>{{ formatOfflineTimestamp(draft.unlockAt) }}</span>
                   </span>
                 </div>
@@ -316,13 +350,13 @@
 
               <button
                 type="button"
-                @click="notesStore.deleteOutboxDraft(draft.localId)"
+                @click="handleDeleteOutboxDraft(draft)"
                 :disabled="notesStore.syncingOutbox"
-                class="shrink-0 p-1.5 rounded-lg cl-text-muted hover:text-red-500 hover:bg-red-500/10 disabled:opacity-40 transition-colors"
+                class="cl-btn-ghost cl-touch-target shrink-0 p-2 md:p-1.5 rounded-[var(--cl-radius-control)] cl-text-muted hover:text-[var(--cl-danger-text)] inline-flex items-center justify-center"
                 title="删除离线草稿"
                 aria-label="删除离线草稿"
               >
-                <Trash2 class="w-3.5 h-3.5" />
+                <Trash2 class="w-4 h-4 md:w-3.5 md:h-3.5" aria-hidden="true" />
               </button>
             </div>
           </div>
@@ -332,13 +366,13 @@
         <div
           v-else-if="notesStore.outboxSyncNotice"
           role="status"
-          class="px-3.5 py-2 rounded-xl bg-emerald-500/10 border border-emerald-500/25 text-xs text-emerald-700 dark:text-emerald-300 flex items-center justify-between gap-2"
+          class="cl-alert-success px-3.5 py-2 rounded-[var(--cl-radius-inner)] border text-xs flex items-center justify-between gap-2"
         >
-          <span>{{ notesStore.outboxSyncNotice }}</span>
+          <span class="break-words">{{ notesStore.outboxSyncNotice }}</span>
           <button
             type="button"
             @click="notesStore.clearOutboxNotices()"
-            class="underline font-medium hover:opacity-80 shrink-0"
+            class="cl-btn-ghost cl-touch-target px-2 py-1 rounded-[var(--cl-radius-control)] underline font-medium shrink-0"
           >
             关闭
           </button>
@@ -352,15 +386,21 @@
 
         <!-- 列表统计与刷新栏 -->
         <div class="flex items-center justify-between px-0.5 pt-1 text-xs cl-text-muted">
-          <span class="tabular-nums">共 {{ notesStore.total }} 条记录</span>
+          <span class="cl-tabular">
+            已显示 {{ notesStore.notes.length }} / {{ notesStore.total }} 条
+          </span>
           <button
             type="button"
             @click="notesStore.fetchNotes()"
             :disabled="notesStore.loading"
-            class="inline-flex items-center gap-1 px-2 py-1 rounded-lg hover:cl-text hover:bg-black/[0.04] dark:hover:bg-white/[0.06] disabled:opacity-45 transition-colors"
+            class="cl-btn-ghost cl-touch-target inline-flex items-center gap-1 px-2.5 py-1 rounded-[var(--cl-radius-control)] hover:cl-text"
           >
-            <RefreshCw class="w-3.5 h-3.5" :class="{ 'animate-spin': notesStore.loading }" />
-            <span>{{ notesStore.loading ? '刷新中' : '刷新' }}</span>
+            <RefreshCw
+              class="w-3.5 h-3.5"
+              :class="{ 'animate-spin': notesStore.loading }"
+              aria-hidden="true"
+            />
+            <span>{{ notesStore.loading ? '刷新中...' : '刷新列表' }}</span>
           </button>
         </div>
 
@@ -368,71 +408,54 @@
         <div
           v-if="notesStore.errorMessage && notesStore.notes.length > 0"
           role="alert"
-          class="bg-amber-500/12 border border-amber-500/30 rounded-xl px-3.5 py-2.5 flex items-center justify-between text-xs text-amber-800 dark:text-amber-300"
+          class="cl-alert-warning rounded-[var(--cl-radius-inner)] border px-3.5 py-2.5 flex items-center justify-between flex-wrap gap-2 text-xs"
         >
           <div class="flex items-center gap-2 min-w-0">
-            <AlertTriangle class="w-4 h-4 text-amber-600 dark:text-amber-400 shrink-0" />
+            <AlertTriangle class="w-4 h-4 shrink-0" aria-hidden="true" />
             <span class="break-words">{{ notesStore.errorMessage }}</span>
           </div>
           <button
             type="button"
             @click="notesStore.retryFetch()"
-            class="underline font-medium hover:opacity-80 shrink-0 ml-2"
+            :disabled="notesStore.loading"
+            class="cl-btn-secondary cl-touch-target px-3 py-1 rounded-[var(--cl-radius-control)] font-medium shrink-0"
           >
-            重试
+            重试加载
           </button>
         </div>
 
         <!-- 骨架屏加载态 -->
-        <div v-if="notesStore.loading && notesStore.notes.length === 0" class="space-y-3.5">
-          <div v-for="idx in 3" :key="idx" class="cl-card rounded-2xl p-5 space-y-3 animate-pulse">
-            <div class="h-3 w-28 rounded cl-subtle"></div>
-            <div class="space-y-2">
-              <div class="h-3.5 w-full rounded cl-subtle"></div>
-              <div class="h-3.5 w-4/5 rounded cl-subtle"></div>
-            </div>
-          </div>
-        </div>
+        <StatePanel
+          v-if="notesStore.loading && notesStore.notes.length === 0"
+          variant="loading"
+          skeleton-kind="cards"
+          :skeleton-count="3"
+          title="正在加载笔记列表..."
+        />
 
         <!-- 空白加载失败态 -->
-        <div
+        <StatePanel
           v-else-if="notesStore.errorMessage && notesStore.notes.length === 0"
-          role="alert"
-          class="cl-card rounded-2xl p-6 text-center space-y-3 border-red-500/25"
-        >
-          <AlertTriangle class="w-7 h-7 text-red-500 mx-auto" />
-          <div class="text-sm font-medium text-red-600 dark:text-red-300">{{ notesStore.errorMessage }}</div>
-          <button
-            type="button"
-            @click="notesStore.retryFetch()"
-            class="px-4 py-1.5 bg-red-600 hover:bg-red-700 text-white text-xs font-medium rounded-lg transition-colors inline-flex items-center gap-1.5"
-          >
-            <RefreshCw class="w-3.5 h-3.5" />
-            <span>重新加载</span>
-          </button>
-        </div>
+          variant="error"
+          title="加载笔记列表失败"
+          :description="notesStore.errorMessage"
+          action-label="重试加载"
+          @action="notesStore.retryFetch()"
+        />
 
         <!-- 空状态 -->
-        <div
+        <StatePanel
           v-else-if="!notesStore.loading && notesStore.notes.length === 0"
-          class="cl-card rounded-2xl p-10 text-center space-y-2"
-        >
-          <PenLine class="w-6 h-6 cl-text-muted opacity-50 mx-auto" />
-          <h4 class="text-sm font-medium cl-text">
-            {{ hasActiveFilters ? '没有匹配的记录' : '还没有记事' }}
-          </h4>
-          <p class="text-xs cl-text-muted">
-            {{ hasActiveFilters ? '换个关键词或清除筛选条件试试' : '在输入框写下一句话，AI 会自动帮你整理标签与待办' }}
-          </p>
-          <button
-            v-if="hasActiveFilters"
-            type="button"
-            @click="clearAllFilters"
-            class="mt-2 px-3.5 py-1.5 rounded-lg text-xs font-medium cl-accent-soft hover:opacity-85 transition-opacity"
-          >
-            清除筛选
-          </button>
-        </div>
+          variant="empty"
+          :title="hasActiveFilters ? '没有匹配的记录' : '还没有记事'"
+          :description="
+            hasActiveFilters
+              ? '当前筛选条件下暂无笔记，可尝试调整关键词或清除筛选条件。'
+              : '在输入框写下一句话，AI 会自动帮你整理标签与待办。'
+          "
+          :action-label="hasActiveFilters ? '清除筛选并查看全部' : '立即记一条'"
+          @action="hasActiveFilters ? clearAllFilters() : uiStore.requestFocusQuickCapture()"
+        />
 
         <!-- 倒序笔记时间流 -->
         <div v-if="notesStore.notes.length > 0" class="space-y-3.5">
@@ -445,21 +468,28 @@
           <div v-if="notesStore.notes.length < notesStore.total" class="pt-2 text-center">
             <button
               type="button"
-              @click="notesStore.loadMore"
+              @click="notesStore.loadMore()"
               :disabled="notesStore.loading"
-              class="px-5 py-2 cl-card hover:cl-subtle cl-text-secondary rounded-xl text-xs font-medium transition-colors tabular-nums"
+              class="cl-btn-secondary cl-touch-target px-5 py-2.5 md:py-2 rounded-[var(--cl-radius-inner)] text-xs font-medium cl-tabular inline-flex items-center justify-center gap-1.5"
             >
-              {{ notesStore.loading ? '正在加载...' : `加载更多（${notesStore.notes.length} / ${notesStore.total}）` }}
+              <Loader2 v-if="notesStore.loading" class="w-3.5 h-3.5 animate-spin" aria-hidden="true" />
+              <span>
+                {{
+                  notesStore.loading
+                    ? '正在加载...'
+                    : `加载更多（已显示 ${notesStore.notes.length} / ${notesStore.total}）`
+                }}
+              </span>
             </button>
           </div>
         </div>
-      </main>
+      </section>
     </div>
   </div>
 </template>
 
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, nextTick, ref, watch } from 'vue';
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { useRoute } from 'vue-router';
 import {
   AlertTriangle,
@@ -467,7 +497,7 @@ import {
   CloudUpload,
   Hourglass,
   Inbox,
-  PenLine,
+  Loader2,
   RefreshCw,
   Search,
   Tag as TagIcon,
@@ -481,6 +511,7 @@ import { useAuthStore } from '../stores/auth';
 import { useNotesStore } from '../stores/notes';
 import { useCalendarStore } from '../stores/calendar';
 import { useUiStore } from '../stores/ui';
+import { useDebouncedFn } from '../composables/useDebounce';
 import { getMoodMeta } from '../utils/moods';
 import {
   adoptLegacyOfflineData,
@@ -488,8 +519,11 @@ import {
   formatOfflineTimestamp,
   getLegacyOfflineMigrationInfo,
   LegacyOfflineMigrationInfo,
+  OutboxDraft,
 } from '../utils/offlineCache';
 import { consumePendingDeepLinkNoteId } from '../utils/nativeBridge';
+import PageHeader from '../components/ui/PageHeader.vue';
+import StatePanel from '../components/ui/StatePanel.vue';
 import TagTree from '../components/TagTree.vue';
 import QuickCapture from '../components/QuickCapture.vue';
 import NoteCard from '../components/NoteCard.vue';
@@ -508,6 +542,7 @@ const deepLinkNotice = ref('');
 const networkRestoredVisible = ref(false);
 const keywordInput = ref(notesStore.searchKeyword);
 const showMobileTags = ref(false);
+let syncingKeywordFromStore = false;
 
 const isDesktop = ref(
   typeof window !== 'undefined' ? window.matchMedia('(min-width: 768px)').matches : true
@@ -540,27 +575,103 @@ const showNetworkRestoredBanner = computed(() => {
   return networkRestoredVisible.value && (notesStore.offlineMode || notesStore.outboxDrafts.length > 0);
 });
 
+const debouncedSearch = useDebouncedFn((val: string) => {
+  const trimmed = val.trim();
+  if (trimmed !== notesStore.searchKeyword) {
+    notesStore.setSearchKeyword(trimmed);
+  }
+}, 320);
+
 watch(
   () => notesStore.searchKeyword,
   (next) => {
-    keywordInput.value = next;
+    if (keywordInput.value.trim() !== next) {
+      syncingKeywordFromStore = true;
+      keywordInput.value = next;
+      void nextTick(() => {
+        syncingKeywordFromStore = false;
+      });
+    }
   }
 );
 
+watch(keywordInput, (val) => {
+  if (syncingKeywordFromStore) return;
+  debouncedSearch(val);
+});
+
 function handleSearch() {
-  notesStore.setSearchKeyword(keywordInput.value.trim());
+  debouncedSearch.cancel();
+  const trimmed = keywordInput.value.trim();
+  if (trimmed !== notesStore.searchKeyword) {
+    notesStore.setSearchKeyword(trimmed);
+  }
 }
 
 function clearKeyword() {
+  debouncedSearch.cancel();
+  syncingKeywordFromStore = true;
   keywordInput.value = '';
+  void nextTick(() => {
+    syncingKeywordFromStore = false;
+  });
   if (notesStore.searchKeyword) {
     notesStore.setSearchKeyword('');
   }
 }
 
 function clearAllFilters() {
+  const prev = {
+    date: notesStore.selectedDate,
+    tag: notesStore.selectedTag,
+    keyword: notesStore.searchKeyword,
+  };
+  debouncedSearch.cancel();
+  syncingKeywordFromStore = true;
   keywordInput.value = '';
+  void nextTick(() => {
+    syncingKeywordFromStore = false;
+  });
   notesStore.clearFilters();
+
+  if (prev.date || prev.tag || prev.keyword) {
+    uiStore.pushToast({
+      type: 'info',
+      message: '已清除筛选条件',
+      actionLabel: '撤销',
+      onAction: async () => {
+        debouncedSearch.cancel();
+        syncingKeywordFromStore = true;
+        keywordInput.value = prev.keyword;
+        notesStore.$patch({
+          selectedDate: prev.date,
+          selectedTag: prev.tag,
+          searchKeyword: prev.keyword,
+          page: 1,
+        });
+        await nextTick();
+        syncingKeywordFromStore = false;
+        await notesStore.fetchNotes();
+      },
+    });
+  }
+}
+
+function handleDeleteOutboxDraft(draft: OutboxDraft) {
+  const snapshot = {
+    rawContent: draft.rawContent,
+    mood: draft.mood,
+    unlockAt: draft.unlockAt,
+  };
+  notesStore.deleteOutboxDraft(draft.localId);
+  uiStore.pushToast({
+    type: 'info',
+    message: '已删除离线草稿',
+    actionLabel: '撤销',
+    onAction: () => {
+      notesStore.saveToOutbox(snapshot);
+    },
+  });
 }
 
 function handleWindowOnline() {
@@ -575,6 +686,12 @@ function handleWindowOffline() {
 
 function dismissNetworkRestoredBanner() {
   networkRestoredVisible.value = false;
+}
+
+function handleDocumentKeydown(event: KeyboardEvent) {
+  if (event.key === 'Escape' && showMobileTags.value) {
+    showMobileTags.value = false;
+  }
 }
 
 async function handleRefreshAfterOnline() {
@@ -623,9 +740,18 @@ function confirmAdoptLegacyData() {
 
 function confirmDiscardLegacyData() {
   migrationError.value = '';
-  discardLegacyOfflineData(authStore.email);
-  legacyMigrationInfo.value = null;
-  migrationNotice.value = '已丢弃旧版本地离线数据';
+  void uiStore.openConfirm({
+    title: '确认丢弃旧数据',
+    message: '丢弃后旧版本地未分域离线草稿与缓存将被永久清除，无法恢复。',
+    confirmLabel: '确认丢弃旧数据',
+    cancelLabel: '取消',
+    variant: 'warning',
+    onConfirm: () => {
+      discardLegacyOfflineData(authStore.email);
+      legacyMigrationInfo.value = null;
+      migrationNotice.value = '已丢弃旧版本地离线数据';
+    },
+  });
 }
 
 function scrollToAndHighlight(noteId: string) {
@@ -637,9 +763,9 @@ function scrollToAndHighlight(noteId: string) {
         typeof window !== 'undefined' &&
         window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
       el.scrollIntoView({ behavior: prefersReduced ? 'auto' : 'smooth', block: 'center' });
-      el.classList.add('ring-2', 'ring-brand-500');
+      el.classList.add('ring-2', 'ring-[var(--cl-accent)]');
       setTimeout(() => {
-        el.classList.remove('ring-2', 'ring-brand-500');
+        el.classList.remove('ring-2', 'ring-[var(--cl-accent)]');
       }, 3000);
     }
   });
@@ -713,6 +839,7 @@ onMounted(async () => {
     mediaQueryList.addEventListener('change', handleMediaChange);
     window.addEventListener('online', handleWindowOnline);
     window.addEventListener('offline', handleWindowOffline);
+    document.addEventListener('keydown', handleDocumentKeydown);
   }
   refreshLegacyMigrationInfo();
   notesStore.loadOutbox();
@@ -729,12 +856,14 @@ onMounted(async () => {
 });
 
 onBeforeUnmount(() => {
+  debouncedSearch.cancel();
   if (mediaQueryList) {
     mediaQueryList.removeEventListener('change', handleMediaChange);
   }
   if (typeof window !== 'undefined') {
     window.removeEventListener('online', handleWindowOnline);
     window.removeEventListener('offline', handleWindowOffline);
+    document.removeEventListener('keydown', handleDocumentKeydown);
   }
 });
 </script>

@@ -22,9 +22,9 @@ export interface StatusBarThemeSpec {
 }
 
 export const THEME_STATUS_BAR_MAP: Record<ThemeMode, StatusBarThemeSpec> = {
-  aurora: { isDark: false, colorHex: '#f2fbf7' },
-  midnight: { isDark: true, colorHex: '#070c17' },
-  parchment: { isDark: false, colorHex: '#f7efe0' },
+  aurora: { isDark: false, colorHex: '#f6f8f7' },
+  midnight: { isDark: true, colorHex: '#0b101b' },
+  parchment: { isDark: false, colorHex: '#f5efe2' },
 };
 
 export function hasNativeBridge(): boolean {

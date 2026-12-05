@@ -3,7 +3,8 @@
   <div
     v-if="mode === 'desktop'"
     ref="rootRef"
-    class="cl-card rounded-2xl p-3.5 sm:p-4 relative transition-colors"
+    data-quick-capture
+    class="cl-card rounded-[var(--cl-radius-outer)] p-3.5 sm:p-4 relative transition-colors"
   >
     <textarea
       ref="textareaRef"
@@ -15,7 +16,7 @@
       @keydown.meta.enter.prevent="handleSubmit"
       rows="3"
       aria-label="快速记事输入框"
-      class="w-full bg-transparent text-sm cl-text placeholder:text-[var(--cl-text-muted)] placeholder:opacity-80 outline-none resize-none min-h-[76px] max-h-[240px] leading-relaxed"
+      class="w-full bg-transparent text-sm cl-text placeholder:text-[var(--cl-text-placeholder)] placeholder:opacity-100 outline-none resize-none min-h-[76px] max-h-[240px] leading-relaxed"
       placeholder="记下此刻的想法、代码或待办，输入法语音直接说... (Ctrl+Enter 发送)"
     ></textarea>
 
@@ -23,17 +24,17 @@
     <div
       v-if="submitError"
       role="alert"
-      class="mt-2 px-3 py-2 rounded-xl bg-red-500/10 border border-red-500/25 text-xs text-red-600 dark:text-red-300 flex items-center justify-between gap-2 flex-wrap"
+      class="cl-alert-danger mt-2 px-3 py-2 rounded-[var(--cl-radius-inner)] border text-xs flex items-center justify-between gap-2 flex-wrap"
     >
       <div class="flex items-center gap-1.5 min-w-0">
-        <AlertCircle class="w-3.5 h-3.5 shrink-0" />
+        <AlertCircle class="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
         <span class="break-words">{{ submitError }}</span>
       </div>
       <button
         v-if="lastSubmitNetworkError && content.trim()"
         type="button"
         @click="saveCurrentToOutbox"
-        class="shrink-0 px-2.5 py-1 rounded-lg bg-amber-600 hover:bg-amber-700 text-white text-[11px] font-medium transition-colors"
+        class="cl-btn-secondary cl-touch-target shrink-0 px-2.5 py-1 rounded-[var(--cl-radius-control)] text-xs font-medium"
       >
         存入离线草稿箱
       </button>
@@ -43,13 +44,13 @@
     <div
       v-if="draftFeedback"
       role="status"
-      class="mt-2 px-3 py-1.5 rounded-xl bg-emerald-500/10 border border-emerald-500/25 text-xs text-emerald-700 dark:text-emerald-300"
+      class="cl-alert-success mt-2 px-3 py-1.5 rounded-[var(--cl-radius-inner)] border text-xs"
     >
       {{ draftFeedback }}
     </div>
 
     <!-- 底部紧凑工具栏 -->
-    <div class="mt-2.5 pt-2.5 border-t cl-border-soft flex items-center justify-between gap-2 relative">
+    <div class="mt-2.5 pt-2.5 border-t cl-border-soft flex items-center justify-between gap-2 relative flex-wrap">
       <div class="flex items-center gap-1.5 flex-wrap">
         <!-- 心情触发器 + 弹出条 -->
         <div class="relative">
@@ -60,23 +61,23 @@
             :aria-expanded="activePopover === 'mood'"
             :aria-label="selectedMoodMeta ? `当前心情：${selectedMoodMeta.label}` : '添加心情'"
             :title="selectedMoodMeta ? `当前心情：${selectedMoodMeta.label}` : '心情'"
-            class="h-8 px-2 rounded-lg text-xs inline-flex items-center gap-1 transition-colors border"
+            class="cl-touch-target min-h-[44px] md:min-h-0 md:h-8 px-2.5 md:px-2 rounded-[var(--cl-radius-control)] text-xs inline-flex items-center gap-1 transition-colors border"
             :class="
               selectedMoodMeta
                 ? selectedMoodMeta.badgeClass
                 : activePopover === 'mood'
                   ? 'cl-subtle cl-text cl-border'
-                  : 'border-transparent cl-text-muted hover:cl-text hover:bg-black/[0.04] dark:hover:bg-white/[0.06]'
+                  : 'border-transparent cl-text-muted hover:cl-text hover:cl-subtle'
             "
           >
-            <span v-if="selectedMoodMeta" class="text-sm leading-none">{{ selectedMoodMeta.emoji }}</span>
-            <Smile v-else class="w-4 h-4" />
-            <span v-if="selectedMoodMeta" class="text-[11px] font-medium">{{ selectedMoodMeta.label }}</span>
+            <span v-if="selectedMoodMeta" class="text-sm leading-none" aria-hidden="true">{{ selectedMoodMeta.emoji }}</span>
+            <Smile v-else class="w-4 h-4" aria-hidden="true" />
+            <span v-if="selectedMoodMeta" class="text-xs font-medium">{{ selectedMoodMeta.label }}</span>
           </button>
 
           <div
             v-if="activePopover === 'mood'"
-            class="absolute left-0 top-full mt-1.5 z-30 cl-popover rounded-xl p-1.5 flex items-center gap-1 whitespace-nowrap"
+            class="absolute left-0 top-full mt-1.5 z-30 cl-popover rounded-[var(--cl-radius-inner)] p-1.5 flex items-center flex-wrap gap-1 max-w-[calc(100vw-2rem)]"
             role="group"
             aria-label="选择心情"
           >
@@ -86,14 +87,15 @@
               type="button"
               @mousedown.prevent
               @click="selectMood(m.id)"
-              class="px-2 py-1 rounded-lg text-xs inline-flex items-center gap-1 transition-colors border"
+              :aria-pressed="selectedMood === m.id"
+              class="cl-touch-target px-2.5 py-1.5 md:py-1 rounded-[var(--cl-radius-control)] text-xs inline-flex items-center gap-1 transition-colors border whitespace-nowrap"
               :class="
                 selectedMood === m.id
                   ? m.badgeClass
                   : 'border-transparent cl-text-secondary hover:cl-subtle'
               "
             >
-              <span>{{ m.emoji }}</span>
+              <span aria-hidden="true">{{ m.emoji }}</span>
               <span>{{ m.label }}</span>
             </button>
             <button
@@ -101,11 +103,11 @@
               type="button"
               @mousedown.prevent
               @click="selectMood('')"
-              class="p-1 rounded-lg cl-text-muted hover:cl-text hover:cl-subtle transition-colors"
+              class="cl-btn-ghost cl-touch-target p-1.5 rounded-[var(--cl-radius-control)] cl-text-muted hover:cl-text inline-flex items-center justify-center"
               title="清除心情"
               aria-label="清除心情"
             >
-              <X class="w-3.5 h-3.5" />
+              <X class="w-3.5 h-3.5" aria-hidden="true" />
             </button>
           </div>
         </div>
@@ -120,17 +122,17 @@
               :aria-expanded="activePopover === 'capsule'"
               :aria-label="isCapsule ? `时光胶囊已设定：${shortUnlockLabel}` : '设定时光胶囊'"
               :title="isCapsule ? `时光胶囊：${formattedUnlockPreview} 解封` : '时光胶囊'"
-              class="h-8 px-2 rounded-lg text-xs inline-flex items-center gap-1.5 transition-colors border"
+              class="cl-touch-target min-h-[44px] md:min-h-0 md:h-8 px-2.5 md:px-2 rounded-[var(--cl-radius-control)] text-xs inline-flex items-center gap-1.5 transition-colors border"
               :class="
                 isCapsule
-                  ? 'bg-amber-500/12 text-amber-700 dark:text-amber-300 border-amber-500/35'
+                  ? 'cl-alert-warning'
                   : activePopover === 'capsule'
                     ? 'cl-subtle cl-text cl-border'
-                    : 'border-transparent cl-text-muted hover:cl-text hover:bg-black/[0.04] dark:hover:bg-white/[0.06]'
+                    : 'border-transparent cl-text-muted hover:cl-text hover:cl-subtle'
               "
             >
-              <Hourglass class="w-4 h-4" />
-              <span v-if="isCapsule" class="text-[11px] font-medium tabular-nums">{{ shortUnlockLabel }} 解封</span>
+              <Hourglass class="w-4 h-4" aria-hidden="true" />
+              <span v-if="isCapsule" class="text-xs font-medium cl-tabular">{{ shortUnlockLabel }} 解封</span>
             </button>
 
             <button
@@ -138,28 +140,28 @@
               type="button"
               @mousedown.prevent
               @click="clearCapsule"
-              class="p-1 rounded-md text-amber-700/75 dark:text-amber-300/75 hover:text-amber-900 dark:hover:text-amber-100 hover:bg-amber-500/15 transition-colors"
+              class="cl-btn-ghost cl-touch-target p-1.5 md:p-1 rounded-[var(--cl-radius-control)] cl-text-muted hover:cl-text inline-flex items-center justify-center"
               title="取消时光胶囊"
               aria-label="取消时光胶囊"
             >
-              <X class="w-3 h-3" />
+              <X class="w-3.5 h-3.5 md:w-3 md:h-3" aria-hidden="true" />
             </button>
           </div>
 
           <div
             v-if="activePopover === 'capsule'"
-            class="absolute left-0 top-full mt-1.5 z-30 w-72 cl-popover rounded-xl p-3 space-y-2.5"
+            class="absolute left-0 top-full mt-1.5 z-30 w-[min(18rem,calc(100vw-2rem))] cl-popover rounded-[var(--cl-radius-inner)] p-3 space-y-2.5"
             role="dialog"
             aria-label="时光胶囊解锁设置"
           >
-            <div class="flex items-center justify-between">
+            <div class="flex items-center justify-between gap-2">
               <span class="text-xs font-medium cl-text">时光胶囊解锁时间</span>
               <button
                 v-if="isCapsule"
                 type="button"
                 @mousedown.prevent
                 @click="clearCapsule"
-                class="text-[11px] cl-text-muted hover:text-red-500 transition-colors"
+                class="cl-btn-ghost cl-touch-target px-2 py-0.5 rounded-[var(--cl-radius-control)] text-xs cl-text-muted hover:cl-text"
               >
                 关闭胶囊
               </button>
@@ -172,11 +174,11 @@
                 type="button"
                 @mousedown.prevent
                 @click="choosePreset(preset.days)"
-                class="py-1.5 rounded-lg text-xs font-medium border transition-colors"
+                class="cl-touch-target py-1.5 rounded-[var(--cl-radius-control)] text-xs font-medium transition-colors"
                 :class="
                   isCapsule && capsulePreset === preset.days
-                    ? 'bg-amber-600 text-white border-amber-600'
-                    : 'cl-subtle cl-text-secondary cl-border-soft hover:border-amber-400'
+                    ? 'cl-btn-primary'
+                    : 'cl-btn-secondary'
                 "
               >
                 {{ preset.label }}
@@ -185,11 +187,11 @@
                 type="button"
                 @mousedown.prevent
                 @click="chooseCustomPreset"
-                class="py-1.5 rounded-lg text-xs font-medium border transition-colors"
+                class="cl-touch-target py-1.5 rounded-[var(--cl-radius-control)] text-xs font-medium transition-colors"
                 :class="
                   isCapsule && capsulePreset === 'custom'
-                    ? 'bg-amber-600 text-white border-amber-600'
-                    : 'cl-subtle cl-text-secondary cl-border-soft hover:border-amber-400'
+                    ? 'cl-btn-primary'
+                    : 'cl-btn-secondary'
                 "
               >
                 自定义
@@ -197,16 +199,20 @@
             </div>
 
             <div v-if="isCapsule && capsulePreset === 'custom'">
+              <label for="desktop-capsule-unlock-time" class="sr-only">自定义胶囊解锁时间</label>
               <input
+                id="desktop-capsule-unlock-time"
                 v-model="customUnlockInput"
                 type="datetime-local"
                 :min="minDatetimeLocal"
-                aria-label="自定义胶囊解锁时间"
-                class="w-full px-2.5 py-1.5 rounded-lg cl-input text-xs outline-none font-mono"
+                class="w-full min-h-[44px] md:min-h-0 px-2.5 py-1.5 rounded-[var(--cl-radius-control)] cl-input text-xs outline-none font-mono"
               />
             </div>
 
-            <div v-if="isCapsule" class="text-[11px] text-amber-700 dark:text-amber-300 tabular-nums">
+            <div
+              v-if="isCapsule"
+              class="cl-alert-warning px-2.5 py-1.5 rounded-[var(--cl-radius-control)] border text-xs cl-tabular"
+            >
               将于 {{ formattedUnlockPreview }} 自动解封
             </div>
           </div>
@@ -215,13 +221,13 @@
         <!-- 仅激活态展示的轻提示 -->
         <span
           v-if="!isOnline || notesStore.offlineMode"
-          class="text-[11px] px-2 py-0.5 rounded-md bg-amber-500/12 text-amber-700 dark:text-amber-300"
+          class="cl-alert-warning text-xs px-2 py-0.5 rounded-[var(--cl-radius-control)] border font-medium"
         >
           离线
         </span>
         <span
           v-else-if="hasLocalDraft"
-          class="text-[11px] cl-text-muted opacity-75"
+          class="text-xs cl-text-muted"
         >
           草稿已暂存
         </span>
@@ -233,11 +239,11 @@
           type="button"
           @click="saveCurrentToOutbox"
           :disabled="submitting"
-          class="h-8 px-2.5 rounded-lg text-xs font-medium cl-subtle cl-text-secondary border cl-border-soft hover:border-amber-500/50 disabled:opacity-40 transition-colors inline-flex items-center gap-1"
+          class="cl-btn-secondary cl-touch-target min-h-[44px] md:min-h-0 md:h-8 px-3 rounded-[var(--cl-radius-control)] text-xs font-medium inline-flex items-center gap-1"
           title="存入离线草稿箱"
           aria-label="存入离线草稿箱"
         >
-          <Inbox class="w-3.5 h-3.5" />
+          <Inbox class="w-3.5 h-3.5" aria-hidden="true" />
           <span>存草稿箱</span>
         </button>
 
@@ -245,11 +251,11 @@
           type="button"
           @click="handleSubmit"
           :disabled="submitting || !content.trim()"
-          class="h-8 px-3.5 rounded-lg text-xs font-medium bg-brand-600 hover:bg-brand-700 disabled:opacity-40 disabled:hover:bg-brand-600 text-white inline-flex items-center gap-1.5 transition-colors"
+          class="cl-btn-primary cl-touch-target min-h-[44px] md:min-h-0 md:h-8 px-3.5 rounded-[var(--cl-radius-control)] text-xs font-medium inline-flex items-center gap-1.5"
         >
-          <Loader2 v-if="submitting" class="w-3.5 h-3.5 animate-spin" />
-          <Send v-else class="w-3.5 h-3.5" />
-          <span>{{ submitting ? '发送中' : isCapsule ? '封存' : '发送' }}</span>
+          <Loader2 v-if="submitting" class="w-3.5 h-3.5 animate-spin" aria-hidden="true" />
+          <Send v-else class="w-3.5 h-3.5" aria-hidden="true" />
+          <span>{{ submitting ? '发送中...' : isCapsule ? '封存胶囊' : '发送记事' }}</span>
         </button>
       </div>
     </div>
@@ -259,6 +265,7 @@
   <div
     v-else
     ref="rootRef"
+    data-quick-capture
     class="fixed left-0 right-0 z-30 cl-nav border-t"
     :style="mobileBarStyle"
   >
@@ -266,7 +273,7 @@
       <!-- 向上展开的心情弹出条 -->
       <div
         v-if="activePopover === 'mood'"
-        class="absolute left-2.5 right-2.5 bottom-full mb-2 z-40 cl-popover rounded-xl p-2 flex items-center justify-between gap-1 overflow-x-auto scrollbar-none"
+        class="absolute left-2.5 right-2.5 bottom-full mb-2 z-40 cl-popover rounded-[var(--cl-radius-inner)] p-2 flex items-center justify-between gap-1 overflow-x-auto scrollbar-none"
         role="group"
         aria-label="选择心情"
       >
@@ -277,14 +284,15 @@
             type="button"
             @mousedown.prevent
             @click="selectMood(m.id)"
-            class="px-2 py-1.5 rounded-lg text-xs inline-flex items-center gap-1 shrink-0 border transition-colors"
+            :aria-pressed="selectedMood === m.id"
+            class="cl-touch-target px-2.5 py-1.5 rounded-[var(--cl-radius-control)] text-xs inline-flex items-center gap-1 shrink-0 border transition-colors"
             :class="
               selectedMood === m.id
                 ? m.badgeClass
                 : 'border-transparent cl-text-secondary hover:cl-subtle'
             "
           >
-            <span>{{ m.emoji }}</span>
+            <span aria-hidden="true">{{ m.emoji }}</span>
             <span>{{ m.label }}</span>
           </button>
         </div>
@@ -293,28 +301,28 @@
           type="button"
           @mousedown.prevent
           @click="selectMood('')"
-          class="p-1.5 rounded-lg cl-text-muted hover:cl-text shrink-0"
+          class="cl-btn-ghost cl-touch-target p-2 rounded-[var(--cl-radius-control)] cl-text-muted hover:cl-text shrink-0 flex items-center justify-center"
           aria-label="清除心情"
         >
-          <X class="w-3.5 h-3.5" />
+          <X class="w-4 h-4" aria-hidden="true" />
         </button>
       </div>
 
       <!-- 向上展开的时光胶囊弹出层 -->
       <div
         v-if="activePopover === 'capsule'"
-        class="absolute left-2.5 right-2.5 bottom-full mb-2 z-40 cl-popover rounded-xl p-3 space-y-2.5"
+        class="absolute left-2.5 right-2.5 bottom-full mb-2 z-40 cl-popover rounded-[var(--cl-radius-inner)] p-3 space-y-2.5"
         role="dialog"
         aria-label="时光胶囊解锁设置"
       >
-        <div class="flex items-center justify-between">
+        <div class="flex items-center justify-between gap-2">
           <span class="text-xs font-medium cl-text">时光胶囊解锁时间</span>
           <button
             v-if="isCapsule"
             type="button"
             @mousedown.prevent
             @click="clearCapsule"
-            class="text-[11px] cl-text-muted hover:text-red-500"
+            class="cl-btn-ghost cl-touch-target px-2 py-1 rounded-[var(--cl-radius-control)] text-xs cl-text-muted hover:cl-text"
           >
             关闭胶囊
           </button>
@@ -327,11 +335,11 @@
             type="button"
             @mousedown.prevent
             @click="choosePreset(preset.days)"
-            class="py-1.5 rounded-lg text-xs font-medium border transition-colors"
+            class="cl-touch-target py-2 rounded-[var(--cl-radius-control)] text-xs font-medium transition-colors"
             :class="
               isCapsule && capsulePreset === preset.days
-                ? 'bg-amber-600 text-white border-amber-600'
-                : 'cl-subtle cl-text-secondary cl-border-soft'
+                ? 'cl-btn-primary'
+                : 'cl-btn-secondary'
             "
           >
             {{ preset.label }}
@@ -340,27 +348,32 @@
             type="button"
             @mousedown.prevent
             @click="chooseCustomPreset"
-            class="py-1.5 rounded-lg text-xs font-medium border transition-colors"
+            class="cl-touch-target py-2 rounded-[var(--cl-radius-control)] text-xs font-medium transition-colors"
             :class="
               isCapsule && capsulePreset === 'custom'
-                ? 'bg-amber-600 text-white border-amber-600'
-                : 'cl-subtle cl-text-secondary cl-border-soft'
+                ? 'cl-btn-primary'
+                : 'cl-btn-secondary'
             "
           >
             自定义
           </button>
         </div>
 
-        <input
-          v-if="isCapsule && capsulePreset === 'custom'"
-          v-model="customUnlockInput"
-          type="datetime-local"
-          :min="minDatetimeLocal"
-          aria-label="自定义胶囊解锁时间"
-          class="w-full px-2.5 py-1.5 rounded-lg cl-input text-xs outline-none font-mono"
-        />
+        <div v-if="isCapsule && capsulePreset === 'custom'">
+          <label for="mobile-capsule-unlock-time" class="sr-only">自定义胶囊解锁时间</label>
+          <input
+            id="mobile-capsule-unlock-time"
+            v-model="customUnlockInput"
+            type="datetime-local"
+            :min="minDatetimeLocal"
+            class="w-full min-h-[44px] px-2.5 py-2 rounded-[var(--cl-radius-control)] cl-input text-xs outline-none font-mono"
+          />
+        </div>
 
-        <div v-if="isCapsule" class="text-[11px] text-amber-700 dark:text-amber-300 tabular-nums">
+        <div
+          v-if="isCapsule"
+          class="cl-alert-warning px-2.5 py-1.5 rounded-[var(--cl-radius-control)] border text-xs cl-tabular"
+        >
           将于 {{ formattedUnlockPreview }} 自动解封
         </div>
       </div>
@@ -369,14 +382,14 @@
       <div
         v-if="submitError"
         role="alert"
-        class="px-2.5 py-1.5 rounded-lg bg-red-500/10 border border-red-500/25 text-[11px] text-red-600 dark:text-red-300 flex items-center justify-between gap-2"
+        class="cl-alert-danger px-2.5 py-1.5 rounded-[var(--cl-radius-control)] border text-xs flex items-center justify-between gap-2"
       >
         <span class="truncate">{{ submitError }}</span>
         <button
           v-if="lastSubmitNetworkError && content.trim()"
           type="button"
           @click="saveCurrentToOutbox"
-          class="shrink-0 underline font-medium text-amber-700 dark:text-amber-300"
+          class="cl-btn-secondary cl-touch-target shrink-0 px-2.5 py-1 rounded-[var(--cl-radius-control)] text-xs font-medium"
         >
           存草稿箱
         </button>
@@ -385,23 +398,26 @@
       <div
         v-else-if="draftFeedback"
         role="status"
-        class="px-2.5 py-1 rounded-lg bg-emerald-500/10 border border-emerald-500/25 text-[11px] text-emerald-700 dark:text-emerald-300"
+        class="cl-alert-success px-2.5 py-1 rounded-[var(--cl-radius-control)] border text-xs"
       >
         {{ draftFeedback }}
       </div>
 
-      <div v-else-if="isCapsule" class="flex items-center justify-between px-1 text-[11px] text-amber-700 dark:text-amber-300">
-        <span class="inline-flex items-center gap-1 tabular-nums">
-          <Hourglass class="w-3 h-3" />
-          <span>胶囊 · {{ formattedUnlockPreview }} 解封</span>
+      <div
+        v-else-if="isCapsule"
+        class="cl-alert-warning flex items-center justify-between px-2.5 py-1 rounded-[var(--cl-radius-control)] border text-xs"
+      >
+        <span class="inline-flex items-center gap-1 cl-tabular min-w-0 truncate">
+          <Hourglass class="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+          <span class="truncate">胶囊 · {{ formattedUnlockPreview }} 解封</span>
         </span>
         <button
           type="button"
           @click="clearCapsule"
-          class="p-0.5 rounded hover:bg-amber-500/15"
+          class="cl-btn-ghost cl-touch-target p-1 rounded-[var(--cl-radius-control)] shrink-0 flex items-center justify-center"
           aria-label="取消时光胶囊"
         >
-          <X class="w-3 h-3" />
+          <X class="w-3.5 h-3.5" aria-hidden="true" />
         </button>
       </div>
 
@@ -413,7 +429,7 @@
           @click="togglePopover('mood')"
           :aria-expanded="activePopover === 'mood'"
           :aria-label="selectedMoodMeta ? `心情：${selectedMoodMeta.label}` : '选择心情'"
-          class="w-9 h-9 rounded-full shrink-0 flex items-center justify-center transition-colors border"
+          class="cl-touch-target w-11 h-11 md:w-9 md:h-9 rounded-[var(--cl-radius-pill)] shrink-0 flex items-center justify-center transition-colors border"
           :class="
             selectedMoodMeta
               ? selectedMoodMeta.badgeClass
@@ -422,8 +438,8 @@
                 : 'border-transparent cl-text-muted hover:cl-text'
           "
         >
-          <span v-if="selectedMoodMeta" class="text-base leading-none">{{ selectedMoodMeta.emoji }}</span>
-          <Smile v-else class="w-[18px] h-[18px]" />
+          <span v-if="selectedMoodMeta" class="text-base leading-none" aria-hidden="true">{{ selectedMoodMeta.emoji }}</span>
+          <Smile v-else class="w-[18px] h-[18px]" aria-hidden="true" />
         </button>
 
         <button
@@ -432,16 +448,16 @@
           @click="togglePopover('capsule')"
           :aria-expanded="activePopover === 'capsule'"
           :aria-label="isCapsule ? '已开启时光胶囊' : '设定时光胶囊'"
-          class="w-9 h-9 rounded-full shrink-0 flex items-center justify-center transition-colors border"
+          class="cl-touch-target w-11 h-11 md:w-9 md:h-9 rounded-[var(--cl-radius-pill)] shrink-0 flex items-center justify-center transition-colors border"
           :class="
             isCapsule
-              ? 'bg-amber-500/15 text-amber-700 dark:text-amber-300 border-amber-500/35'
+              ? 'cl-alert-warning'
               : activePopover === 'capsule'
                 ? 'cl-subtle cl-text cl-border'
                 : 'border-transparent cl-text-muted hover:cl-text'
           "
         >
-          <Hourglass class="w-[18px] h-[18px]" />
+          <Hourglass class="w-[18px] h-[18px]" aria-hidden="true" />
         </button>
 
         <textarea
@@ -454,7 +470,7 @@
           @keydown.meta.enter.prevent="handleSubmit"
           rows="1"
           aria-label="快速记事输入框"
-          class="flex-1 min-w-0 cl-input rounded-2xl px-3.5 py-2 text-sm leading-5 outline-none resize-none min-h-[38px] max-h-[104px] overflow-y-auto"
+          class="flex-1 min-w-0 cl-input rounded-[var(--cl-radius-outer)] px-3.5 py-2.5 text-sm leading-5 outline-none resize-none min-h-[44px] max-h-[104px] overflow-y-auto"
           placeholder="随手记一句，或语音说..."
         ></textarea>
 
@@ -463,22 +479,22 @@
           type="button"
           @click="saveCurrentToOutbox"
           :disabled="submitting"
-          class="w-9 h-9 rounded-full shrink-0 cl-subtle cl-text-secondary border cl-border-soft flex items-center justify-center disabled:opacity-40"
+          class="cl-btn-secondary cl-touch-target w-11 h-11 md:w-9 md:h-9 rounded-[var(--cl-radius-pill)] shrink-0 flex items-center justify-center"
           title="存入离线草稿箱"
           aria-label="存入离线草稿箱"
         >
-          <Inbox class="w-4 h-4" />
+          <Inbox class="w-4 h-4" aria-hidden="true" />
         </button>
 
         <button
           type="button"
           @click="handleSubmit"
           :disabled="submitting || !content.trim()"
-          aria-label="发送笔记"
-          class="w-9 h-9 rounded-full shrink-0 bg-brand-600 hover:bg-brand-700 disabled:opacity-40 text-white flex items-center justify-center transition-colors"
+          :aria-label="submitting ? '正在发送笔记' : isCapsule ? '封存时光胶囊' : '发送笔记'"
+          class="cl-btn-primary cl-touch-target w-11 h-11 md:w-9 md:h-9 rounded-[var(--cl-radius-pill)] shrink-0 flex items-center justify-center"
         >
-          <Loader2 v-if="submitting" class="w-4 h-4 animate-spin" />
-          <Send v-else class="w-4 h-4" />
+          <Loader2 v-if="submitting" class="w-4 h-4 animate-spin" aria-hidden="true" />
+          <Send v-else class="w-4 h-4" aria-hidden="true" />
         </button>
       </div>
     </div>
@@ -562,12 +578,12 @@ const showOutboxButton = computed(() => {
 const mobileBarStyle = computed(() => {
   if (uiStore.isInputFocused) {
     return {
-      bottom: '0px',
+      bottom: 'var(--cl-keyboard-inset, 0px)',
       paddingBottom: 'env(safe-area-inset-bottom, 0px)',
     };
   }
   return {
-    bottom: 'calc(3.5rem + env(safe-area-inset-bottom, 0px))',
+    bottom: 'calc(3.5rem + env(safe-area-inset-bottom, 0px) + var(--cl-keyboard-inset, 0px))',
   };
 });
 
@@ -833,7 +849,14 @@ watch(
     uiStore.consumePendingFocusCapture();
     nextTick(() => {
       if (props.mode === 'desktop') {
-        rootRef.value?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        const prefersReduced =
+          typeof window !== 'undefined' &&
+          typeof window.matchMedia === 'function' &&
+          window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+        rootRef.value?.scrollIntoView({
+          behavior: prefersReduced ? 'auto' : 'smooth',
+          block: 'center',
+        });
       }
       textareaRef.value?.focus();
     });

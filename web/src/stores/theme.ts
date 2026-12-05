@@ -43,10 +43,12 @@ function isValidTheme(raw: string | null): raw is ThemeMode {
 
 export function applyThemeToDom(theme: ThemeMode) {
   if (typeof document === 'undefined') return;
+  const resolved: ThemeMode = isValidTheme(theme) ? theme : 'aurora';
   const root = document.documentElement;
-  root.setAttribute('data-theme', theme);
-  root.classList.toggle('dark', theme === 'midnight');
-  syncNativeStatusBar(theme);
+  root.setAttribute('data-theme', resolved);
+  root.classList.toggle('dark', resolved === 'midnight');
+  root.style.colorScheme = resolved === 'midnight' ? 'dark' : 'light';
+  syncNativeStatusBar(resolved);
 }
 
 function getInitialTheme(): ThemeMode {
@@ -79,13 +81,14 @@ export const useThemeStore = defineStore('theme', {
       applyThemeToDom(this.theme);
     },
     setTheme(next: ThemeMode) {
-      this.theme = next;
+      const resolved: ThemeMode = isValidTheme(next) ? next : 'aurora';
+      this.theme = resolved;
       try {
-        localStorage.setItem(THEME_STORAGE_KEY, next);
+        localStorage.setItem(THEME_STORAGE_KEY, resolved);
       } catch {
         // ignore storage errors
       }
-      applyThemeToDom(next);
+      applyThemeToDom(resolved);
     },
     cycleTheme() {
       const idx = THEME_OPTIONS.findIndex((item) => item.id === this.theme);

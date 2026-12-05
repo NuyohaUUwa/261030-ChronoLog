@@ -1,5 +1,20 @@
 <template>
   <div class="max-w-5xl mx-auto px-4 py-5 md:py-6 space-y-5">
+    <PageHeader
+      title="时光日历"
+      subtitle="通过年度热力图与双模月历回溯每日记事与待办"
+    >
+      <template #actions>
+        <router-link
+          to="/"
+          class="cl-btn-secondary cl-touch-target inline-flex items-center justify-center gap-1.5 px-3.5 py-2 rounded-control text-xs sm:text-sm font-medium transition-colors"
+        >
+          <PenLine class="w-4 h-4 shrink-0" aria-hidden="true" />
+          <span>返回记事首页</span>
+        </router-link>
+      </template>
+    </PageHeader>
+
     <!-- 顶部：年度记录热力图 -->
     <ActivityHeatmap :compact="false" />
 
@@ -9,19 +24,21 @@
         <DualCalendar />
       </aside>
 
-      <main class="lg:col-span-7 space-y-3.5 min-w-0">
-        <div class="flex items-center justify-between px-0.5">
-          <h2 class="text-sm font-semibold cl-text flex items-center gap-2">
-            <span class="tabular-nums">
+      <section aria-label="日历筛选记事列表" class="lg:col-span-7 space-y-3.5 min-w-0">
+        <div class="flex items-center justify-between gap-2 px-0.5 flex-wrap">
+          <h2 class="text-sm font-semibold cl-text flex items-center gap-2 min-w-0">
+            <span class="cl-tabular truncate">
               {{ notesStore.selectedDate ? `${notesStore.selectedDate} 的记录` : '全部历史记录' }}
             </span>
-            <span class="text-xs cl-text-muted font-normal tabular-nums">{{ notesStore.total }} 条</span>
+            <span class="text-xs cl-text-muted font-normal cl-tabular shrink-0">
+              {{ notesStore.total }} 条
+            </span>
           </h2>
           <button
             v-if="notesStore.selectedDate"
             type="button"
-            @click="notesStore.setSelectedDate('')"
-            class="text-xs cl-accent-text hover:underline font-medium"
+            @click="clearDateFilterWithUndo"
+            class="cl-btn-ghost cl-touch-target px-2.5 py-1 rounded-control text-xs cl-accent-text hover:underline font-medium shrink-0"
           >
             查看全部日期
           </button>
@@ -30,18 +47,23 @@
         <!-- 当前活动过滤器 -->
         <div
           v-if="notesStore.selectedDate || notesStore.selectedTag || notesStore.searchKeyword"
-          class="flex items-center justify-between cl-accent-soft border border-brand-500/25 px-3.5 py-2 rounded-xl text-xs"
+          class="flex items-center justify-between gap-2 cl-accent-soft border px-3.5 py-2 rounded-inner text-xs"
+          :style="{ borderColor: 'var(--cl-border)' }"
         >
-          <div class="flex items-center flex-wrap gap-2">
-            <Filter class="w-3.5 h-3.5 cl-accent-text shrink-0" />
-            <span v-if="notesStore.selectedDate" class="font-medium tabular-nums">{{ notesStore.selectedDate }}</span>
-            <span v-if="notesStore.selectedTag" class="font-medium">#{{ notesStore.selectedTag }}</span>
-            <span v-if="notesStore.searchKeyword" class="font-medium">"{{ notesStore.searchKeyword }}"</span>
+          <div class="flex items-center flex-wrap gap-2 min-w-0">
+            <Filter class="w-3.5 h-3.5 cl-accent-text shrink-0" aria-hidden="true" />
+            <span v-if="notesStore.selectedDate" class="font-medium cl-tabular">{{ notesStore.selectedDate }}</span>
+            <span v-if="notesStore.selectedTag" class="font-medium truncate max-w-[160px]">
+              #{{ notesStore.selectedTag }}
+            </span>
+            <span v-if="notesStore.searchKeyword" class="font-medium truncate max-w-[160px]">
+              "{{ notesStore.searchKeyword }}"
+            </span>
           </div>
           <button
             type="button"
-            @click="notesStore.clearFilters"
-            class="text-xs cl-accent-text hover:opacity-80 underline font-medium shrink-0"
+            @click="clearAllFiltersWithUndo"
+            class="cl-btn-ghost cl-touch-target px-2.5 py-1 rounded-control text-xs cl-accent-text underline font-medium shrink-0"
           >
             重置筛选
           </button>
@@ -51,92 +73,150 @@
         <div
           v-if="notesStore.errorMessage && notesStore.notes.length > 0"
           role="alert"
-          class="bg-amber-500/12 border border-amber-500/30 rounded-xl px-3.5 py-2.5 flex items-center justify-between text-xs text-amber-800 dark:text-amber-300"
+          class="cl-alert-warning border rounded-inner px-3.5 py-2.5 flex items-center justify-between gap-2 text-xs"
         >
           <div class="flex items-center gap-2 min-w-0">
-            <AlertTriangle class="w-4 h-4 text-amber-600 dark:text-amber-400 shrink-0" />
+            <AlertTriangle class="w-4 h-4 shrink-0" aria-hidden="true" />
             <span class="break-words">{{ notesStore.errorMessage }}</span>
           </div>
           <button
             type="button"
             @click="notesStore.retryFetch()"
-            class="underline font-medium hover:opacity-80 shrink-0 ml-2"
+            class="cl-btn-ghost cl-touch-target px-2.5 py-1 rounded-control underline font-semibold shrink-0"
           >
-            重试
+            重试加载
           </button>
         </div>
 
         <!-- 空白错误态 -->
-        <div
+        <StatePanel
           v-else-if="notesStore.errorMessage && notesStore.notes.length === 0"
-          role="alert"
-          class="cl-card rounded-2xl p-6 text-center space-y-3 border-red-500/25"
-        >
-          <AlertTriangle class="w-7 h-7 text-red-500 mx-auto" />
-          <div class="text-sm font-medium text-red-600 dark:text-red-300">{{ notesStore.errorMessage }}</div>
-          <button
-            type="button"
-            @click="notesStore.retryFetch()"
-            class="px-4 py-1.5 bg-red-600 hover:bg-red-700 text-white text-xs font-medium rounded-lg transition-colors inline-flex items-center gap-1.5"
-          >
-            <RefreshCw class="w-3.5 h-3.5" />
-            <span>重新加载</span>
-          </button>
-        </div>
+          variant="error"
+          title="加载日历记事失败"
+          :description="notesStore.errorMessage"
+          action-label="重试加载"
+          @action="notesStore.retryFetch()"
+        />
 
         <!-- 骨架屏 -->
-        <div v-if="notesStore.loading && notesStore.notes.length === 0" class="space-y-3.5">
-          <div v-for="idx in 2" :key="idx" class="cl-card rounded-2xl p-5 space-y-3 animate-pulse">
-            <div class="h-3 w-24 rounded cl-subtle"></div>
-            <div class="h-3.5 w-full rounded cl-subtle"></div>
-            <div class="h-3.5 w-3/4 rounded cl-subtle"></div>
-          </div>
-        </div>
+        <StatePanel
+          v-if="notesStore.loading && notesStore.notes.length === 0"
+          variant="loading"
+          skeleton-kind="cards"
+          :skeleton-count="3"
+          title="正在加载当日记事..."
+        />
 
         <!-- 空态 -->
-        <div
+        <StatePanel
           v-else-if="!notesStore.loading && !notesStore.errorMessage && notesStore.notes.length === 0"
-          class="cl-card rounded-2xl p-10 text-center space-y-1.5"
-        >
-          <CalendarIcon class="w-6 h-6 cl-text-muted opacity-45 mx-auto" />
-          <p class="text-sm font-medium cl-text">当日暂无记录</p>
-          <p class="text-xs cl-text-muted">点击左侧日历有圆点标记的日期查看对应足迹</p>
-        </div>
+          variant="empty"
+          :title="hasActiveFilters ? '当前筛选条件下暂无记录' : '还没有任何记事'"
+          :description="
+            hasActiveFilters
+              ? '点击左侧日历有圆点标记的日期查看足迹，或重置筛选查看全部记录'
+              : '前往记事首页写下第一条随手记或待办提醒'
+          "
+          :action-label="hasActiveFilters ? '查看全部记录' : '返回记事首页'"
+          @action="handleEmptyAction"
+        />
 
         <template v-if="notesStore.notes.length > 0">
-          <NoteCard
+          <div
             v-for="note in notesStore.notes"
             :key="note.id"
-            :note="note"
-          />
+            class="cl-note-item"
+          >
+            <NoteCard :note="note" />
+          </div>
 
           <div v-if="notesStore.notes.length < notesStore.total" class="pt-2 text-center">
             <button
               type="button"
               @click="notesStore.loadMore"
               :disabled="notesStore.loading"
-              class="px-5 py-2 cl-card hover:cl-subtle cl-text-secondary rounded-xl text-xs font-medium transition-colors tabular-nums"
+              class="cl-btn-secondary cl-touch-target px-5 py-2 rounded-control text-xs sm:text-sm font-medium cl-tabular inline-flex items-center justify-center gap-1.5"
             >
-              {{ notesStore.loading ? '正在加载...' : `加载更多（${notesStore.notes.length} / ${notesStore.total}）` }}
+              <Loader2 v-if="notesStore.loading" class="w-3.5 h-3.5 animate-spin" aria-hidden="true" />
+              <span>
+                {{ notesStore.loading ? '正在加载...' : `加载更多（${notesStore.notes.length} / ${notesStore.total}）` }}
+              </span>
             </button>
           </div>
         </template>
-      </main>
+      </section>
     </div>
   </div>
 </template>
 
 <script setup lang="ts">
-import { onMounted } from 'vue';
-import { AlertTriangle, Calendar as CalendarIcon, Filter, RefreshCw } from 'lucide-vue-next';
+import { computed, onMounted } from 'vue';
+import { useRouter } from 'vue-router';
+import { AlertTriangle, Filter, Loader2, PenLine } from 'lucide-vue-next';
 import { useNotesStore } from '../stores/notes';
 import { useCalendarStore } from '../stores/calendar';
+import { useUiStore } from '../stores/ui';
+import PageHeader from '../components/ui/PageHeader.vue';
+import StatePanel from '../components/ui/StatePanel.vue';
 import ActivityHeatmap from '../components/ActivityHeatmap.vue';
 import DualCalendar from '../components/DualCalendar.vue';
 import NoteCard from '../components/NoteCard.vue';
 
+const router = useRouter();
 const notesStore = useNotesStore();
 const calendarStore = useCalendarStore();
+const uiStore = useUiStore();
+
+const hasActiveFilters = computed(() => {
+  return Boolean(notesStore.selectedDate || notesStore.selectedTag || notesStore.searchKeyword);
+});
+
+function clearDateFilterWithUndo() {
+  const prevDate = notesStore.selectedDate;
+  if (!prevDate) return;
+  notesStore.setSelectedDate('');
+  uiStore.pushToast({
+    type: 'info',
+    message: `已清除日期筛选（${prevDate}）`,
+    actionLabel: '撤销',
+    onAction: async () => {
+      notesStore.$patch({ selectedDate: prevDate, page: 1 });
+      await notesStore.fetchNotes();
+    },
+  });
+}
+
+function clearAllFiltersWithUndo() {
+  const prevDate = notesStore.selectedDate;
+  const prevTag = notesStore.selectedTag;
+  const prevKeyword = notesStore.searchKeyword;
+  if (!prevDate && !prevTag && !prevKeyword) return;
+
+  notesStore.clearFilters();
+  const isDateOnly = Boolean(prevDate && !prevTag && !prevKeyword);
+  uiStore.pushToast({
+    type: 'info',
+    message: isDateOnly ? `已清除日期筛选（${prevDate}）` : '已清除筛选条件',
+    actionLabel: '撤销',
+    onAction: async () => {
+      notesStore.$patch({
+        selectedDate: prevDate,
+        selectedTag: prevTag,
+        searchKeyword: prevKeyword,
+        page: 1,
+      });
+      await notesStore.fetchNotes();
+    },
+  });
+}
+
+function handleEmptyAction() {
+  if (hasActiveFilters.value) {
+    clearAllFiltersWithUndo();
+  } else {
+    void router.push('/');
+  }
+}
 
 onMounted(() => {
   void notesStore.fetchNotes();

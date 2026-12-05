@@ -1,53 +1,70 @@
 <template>
-  <div class="min-h-screen flex items-center justify-center px-4 pt-16 pb-6 safe-area-top safe-area-bottom relative">
+  <section
+    aria-label="账号登录与注册"
+    class="min-h-screen flex items-center justify-center px-4 pt-16 pb-6 safe-area-top safe-area-bottom relative"
+  >
     <!-- 右上角单图标主题循环切换 -->
     <button
       type="button"
       @click="themeStore.cycleTheme()"
-      class="fixed right-4 w-9 h-9 rounded-xl cl-card flex items-center justify-center cl-text-secondary hover:cl-text transition-colors"
+      class="cl-btn-secondary cl-touch-target fixed right-4 w-11 h-11 md:w-9 md:h-9 rounded-[var(--cl-radius-inner)] flex items-center justify-center cl-text-secondary hover:cl-text transition-colors"
       style="top: calc(1rem + env(safe-area-inset-top, 0px))"
       :title="`当前主题：${themeStore.currentOption.label}（点击切换）`"
       :aria-label="`切换主题，当前：${themeStore.currentOption.label}`"
     >
-      <Sun v-if="themeStore.theme === 'aurora'" class="w-4 h-4" />
-      <Moon v-else-if="themeStore.theme === 'midnight'" class="w-4 h-4" />
-      <BookOpen v-else class="w-4 h-4" />
+      <Sun v-if="themeStore.theme === 'aurora'" class="w-4 h-4" aria-hidden="true" />
+      <Moon v-else-if="themeStore.theme === 'midnight'" class="w-4 h-4" aria-hidden="true" />
+      <BookOpen v-else class="w-4 h-4" aria-hidden="true" />
     </button>
 
-    <div class="w-full max-w-md cl-card rounded-2xl p-7 sm:p-8 space-y-6">
+    <div class="w-full max-w-md cl-card rounded-[var(--cl-radius-outer)] p-6 sm:p-8 space-y-6">
       <!-- 品牌标识 -->
       <div class="text-center space-y-2">
-        <div class="w-11 h-11 mx-auto rounded-xl bg-brand-600 flex items-center justify-center text-white">
+        <div
+          class="w-11 h-11 mx-auto rounded-[var(--cl-radius-inner)] flex items-center justify-center"
+          style="background-color: var(--cl-accent-solid); color: var(--cl-accent-on-solid)"
+          aria-hidden="true"
+        >
           <Clock class="w-6 h-6" />
         </div>
         <h1 class="text-xl font-bold tracking-tight cl-text">ChronoLog</h1>
-        <p class="text-xs cl-text-muted">极简记录、AI 复盘与双模日历</p>
+        <p class="text-xs sm:text-sm cl-text-muted">极简记录、AI 复盘与双模日历</p>
       </div>
 
       <!-- 切换登录 / 注册 -->
-      <div class="flex rounded-xl cl-subtle p-1">
+      <div
+        role="tablist"
+        aria-label="认证模式切换"
+        class="flex rounded-[var(--cl-radius-inner)] cl-subtle p-1 gap-1"
+      >
         <button
           type="button"
-          @click="isRegister = false"
-          class="flex-1 py-1.5 rounded-lg text-xs font-semibold transition-all"
+          role="tab"
+          :aria-selected="!isRegister"
+          @click="switchMode(false)"
+          class="cl-touch-target flex-1 py-2 md:py-1.5 rounded-[var(--cl-radius-control)] text-xs font-semibold transition-colors"
           :class="!isRegister ? 'cl-card-solid cl-text shadow-sm' : 'cl-text-muted hover:cl-text'"
         >
-          登录
+          登录账号
         </button>
         <button
           type="button"
-          @click="isRegister = true"
-          class="flex-1 py-1.5 rounded-lg text-xs font-semibold transition-all"
+          role="tab"
+          :aria-selected="isRegister"
+          @click="switchMode(true)"
+          class="cl-touch-target flex-1 py-2 md:py-1.5 rounded-[var(--cl-radius-control)] text-xs font-semibold transition-colors"
           :class="isRegister ? 'cl-card-solid cl-text shadow-sm' : 'cl-text-muted hover:cl-text'"
         >
-          注册
+          注册新账号
         </button>
       </div>
 
       <!-- 表单 -->
-      <form @submit.prevent="handleSubmit" class="space-y-4">
+      <form @submit.prevent="handleSubmit" class="space-y-4" novalidate>
         <div>
-          <label for="login-email" class="block text-xs font-medium cl-text-secondary mb-1">邮箱地址</label>
+          <label for="login-email" class="block text-xs font-medium cl-text-secondary mb-1.5">
+            邮箱地址
+          </label>
           <div class="relative">
             <input
               id="login-email"
@@ -56,14 +73,19 @@
               autocomplete="email"
               required
               placeholder="user@example.com"
-              class="w-full pl-10 pr-4 py-2.5 cl-input rounded-xl text-sm outline-none transition-all"
+              class="w-full min-h-[44px] md:min-h-0 pl-10 pr-4 py-2.5 cl-input rounded-[var(--cl-radius-control)] text-sm outline-none"
             />
-            <Mail class="w-4 h-4 cl-text-muted absolute left-3.5 top-3" />
+            <Mail
+              class="w-4 h-4 cl-text-muted absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none"
+              aria-hidden="true"
+            />
           </div>
         </div>
 
         <div>
-          <label for="login-password" class="block text-xs font-medium cl-text-secondary mb-1">密码</label>
+          <label for="login-password" class="block text-xs font-medium cl-text-secondary mb-1.5">
+            密码
+          </label>
           <div class="relative">
             <input
               id="login-password"
@@ -73,14 +95,19 @@
               required
               minlength="6"
               placeholder="至少 6 位密码"
-              class="w-full pl-10 pr-4 py-2.5 cl-input rounded-xl text-sm outline-none transition-all"
+              class="w-full min-h-[44px] md:min-h-0 pl-10 pr-4 py-2.5 cl-input rounded-[var(--cl-radius-control)] text-sm outline-none"
             />
-            <Lock class="w-4 h-4 cl-text-muted absolute left-3.5 top-3" />
+            <Lock
+              class="w-4 h-4 cl-text-muted absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none"
+              aria-hidden="true"
+            />
           </div>
         </div>
 
         <div v-if="isRegister">
-          <label for="login-admin-key" class="block text-xs font-medium cl-text-secondary mb-1">管理员初始化密钥 (普通用户免填)</label>
+          <label for="login-admin-key" class="block text-xs font-medium cl-text-secondary mb-1.5">
+            管理员初始化密钥（普通用户留空）
+          </label>
           <div class="relative">
             <input
               id="login-admin-key"
@@ -88,78 +115,113 @@
               type="password"
               autocomplete="off"
               placeholder="普通用户留空；管理员请输入部署密钥"
-              class="w-full pl-10 pr-4 py-2.5 cl-input rounded-xl text-sm outline-none transition-all"
+              class="w-full min-h-[44px] md:min-h-0 pl-10 pr-4 py-2.5 cl-input rounded-[var(--cl-radius-control)] text-sm outline-none"
             />
-            <ShieldCheck class="w-4 h-4 cl-text-muted absolute left-3.5 top-3" />
+            <ShieldCheck
+              class="w-4 h-4 cl-text-muted absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none"
+              aria-hidden="true"
+            />
           </div>
         </div>
 
-        <div v-if="errorMsg" class="p-3 rounded-xl bg-red-500/10 text-red-600 dark:text-red-300 text-xs flex items-center space-x-2 border border-red-500/30">
-          <AlertCircle class="w-4 h-4 shrink-0" />
-          <span>{{ errorMsg }}</span>
+        <div
+          v-if="errorMsg"
+          role="alert"
+          class="cl-alert-danger p-3 rounded-[var(--cl-radius-control)] border text-xs flex items-start gap-2 leading-relaxed"
+        >
+          <AlertCircle class="w-4 h-4 shrink-0 mt-0.5" aria-hidden="true" />
+          <span class="break-words">{{ errorMsg }}</span>
         </div>
 
         <button
           type="submit"
           :disabled="authStore.loading"
-          class="w-full py-2.5 rounded-xl bg-brand-600 hover:bg-brand-700 disabled:opacity-50 text-white font-medium text-sm shadow-md shadow-brand-500/20 transition-all flex items-center justify-center space-x-2"
+          class="cl-btn-primary cl-touch-target w-full py-2.5 px-4 rounded-[var(--cl-radius-control)] font-medium text-sm flex items-center justify-center gap-2"
         >
-          <span>{{ authStore.loading ? '提交中...' : (isRegister ? '立即注册并登录' : '登 录') }}</span>
-          <ArrowRight class="w-4 h-4" />
+          <Loader2 v-if="authStore.loading" class="w-4 h-4 animate-spin" aria-hidden="true" />
+          <span>{{ submitButtonLabel }}</span>
+          <ArrowRight v-if="!authStore.loading" class="w-4 h-4" aria-hidden="true" />
         </button>
       </form>
 
       <!-- 移动端服务端地址配置（仅原生环境可见） -->
-      <div v-if="nativeApp" class="pt-2 border-t cl-border-soft space-y-2">
-        <div class="flex items-center justify-between text-[11px] cl-text-muted">
+      <div v-if="nativeApp" class="pt-3 border-t cl-border-soft space-y-2.5">
+        <div class="flex items-center justify-between gap-2 text-xs cl-text-muted">
           <span class="truncate pr-2">服务端：{{ currentServerUrl || '未配置' }}</span>
           <button
             type="button"
             @click="toggleServerEditor"
-            class="shrink-0 cl-accent-text hover:opacity-80 font-medium"
+            :aria-expanded="showServerEditor"
+            class="cl-btn-ghost cl-touch-target shrink-0 px-2 py-1 rounded-[var(--cl-radius-control)] cl-accent-text font-medium"
           >
             {{ showServerEditor ? '收起' : '修改地址' }}
           </button>
         </div>
 
-        <div v-if="showServerEditor" class="space-y-2 p-3 rounded-xl cl-subtle border cl-border-soft">
-          <input
-            v-model="serverUrlInput"
-            type="url"
-            placeholder="例如 https://chronolog.uufang.space"
-            class="w-full px-3 py-2 cl-input rounded-lg text-xs outline-none"
-          />
-          <div class="flex items-center space-x-2">
+        <div
+          v-if="showServerEditor"
+          class="space-y-2.5 p-3 rounded-[var(--cl-radius-inner)] cl-subtle border cl-border-soft"
+        >
+          <div>
+            <label for="login-server-url" class="block text-xs font-medium cl-text-secondary mb-1">
+              服务端 API 地址
+            </label>
+            <input
+              id="login-server-url"
+              v-model="serverUrlInput"
+              type="url"
+              placeholder="例如 https://chronolog.uufang.space"
+              class="w-full min-h-[44px] md:min-h-0 px-3 py-2 cl-input rounded-[var(--cl-radius-control)] text-xs outline-none"
+            />
+          </div>
+          <div class="flex items-center gap-2">
             <button
               type="button"
               @click="saveServerUrl"
-              class="flex-1 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-900 text-white text-xs font-medium transition-colors"
+              class="cl-btn-primary cl-touch-target flex-1 py-2 md:py-1.5 px-3 rounded-[var(--cl-radius-control)] text-xs font-medium"
             >
-              保存地址
+              保存服务端地址
             </button>
             <button
               type="button"
               @click="resetServerUrl"
-              class="px-3 py-1.5 rounded-lg cl-card-solid cl-text-secondary border cl-border text-xs transition-colors"
+              class="cl-btn-secondary cl-touch-target px-3 py-2 md:py-1.5 rounded-[var(--cl-radius-control)] text-xs font-medium"
             >
               恢复默认
             </button>
           </div>
-          <p v-if="serverNotice" class="text-[11px] text-emerald-600 dark:text-emerald-300">{{ serverNotice }}</p>
+          <p
+            v-if="serverNotice"
+            role="status"
+            class="cl-alert-success px-2.5 py-1.5 rounded-[var(--cl-radius-control)] border text-xs"
+          >
+            {{ serverNotice }}
+          </p>
         </div>
       </div>
 
-      <div class="text-center text-[11px] cl-text-muted">
+      <p class="text-center text-xs cl-text-muted leading-relaxed">
         所有笔记均平铺存储为纯文本 Markdown，数据 100% 归个人所有
-      </div>
+      </p>
     </div>
-  </div>
+  </section>
 </template>
 
 <script setup lang="ts">
-import { ref } from 'vue';
+import { computed, ref } from 'vue';
 import { useRouter, useRoute } from 'vue-router';
-import { Clock, Mail, Lock, AlertCircle, ArrowRight, ShieldCheck, Sun, Moon, BookOpen } from 'lucide-vue-next';
+import {
+  AlertCircle,
+  ArrowRight,
+  BookOpen,
+  Clock,
+  Loader2,
+  Lock,
+  Mail,
+  Moon,
+  ShieldCheck,
+  Sun,
+} from 'lucide-vue-next';
 import { useAuthStore } from '../stores/auth';
 import { useThemeStore } from '../stores/theme';
 import {
@@ -186,6 +248,19 @@ const showServerEditor = ref(false);
 const serverUrlInput = ref(currentServerUrl.value);
 const serverNotice = ref('');
 
+const submitButtonLabel = computed(() => {
+  if (authStore.loading) {
+    return isRegister.value ? '正在注册...' : '正在登录...';
+  }
+  return isRegister.value ? '注册并登录' : '登录账号';
+});
+
+function switchMode(registerMode: boolean) {
+  if (authStore.loading) return;
+  isRegister.value = registerMode;
+  errorMsg.value = '';
+}
+
 function toggleServerEditor() {
   showServerEditor.value = !showServerEditor.value;
   serverUrlInput.value = currentServerUrl.value;
@@ -200,7 +275,7 @@ function saveServerUrl() {
     serverUrlInput.value = currentServerUrl.value;
     serverNotice.value = '已更新服务端地址';
   } catch (err: unknown) {
-    errorMsg.value = err instanceof Error ? err.message : '服务端地址格式无效';
+    errorMsg.value = err instanceof Error ? err.message : '服务端地址格式无效，请检查后重试';
   }
 }
 
@@ -212,21 +287,33 @@ function resetServerUrl() {
 }
 
 async function handleSubmit() {
+  if (authStore.loading) return;
   errorMsg.value = '';
+
+  const trimmedEmail = email.value.trim();
+  if (!trimmedEmail) {
+    errorMsg.value = '请输入有效的邮箱地址';
+    return;
+  }
+  if (password.value.length < 6) {
+    errorMsg.value = '密码长度至少为 6 位，请补充后重试';
+    return;
+  }
+
   try {
     if (isRegister.value) {
-      await authStore.register(email.value, password.value, adminKey.value);
+      await authStore.register(trimmedEmail, password.value, adminKey.value);
     } else {
-      await authStore.login(email.value, password.value);
+      await authStore.login(trimmedEmail, password.value);
     }
     const redirect = (route.query.redirect as string) || '';
     if (redirect && redirect.startsWith('/') && !redirect.startsWith('//') && !redirect.includes('\\')) {
-      router.push(redirect);
+      await router.push(redirect);
     } else {
-      router.push('/');
+      await router.push('/');
     }
   } catch (err: unknown) {
-    errorMsg.value = getApiErrorMessage(err, '请求失败，请稍后重试');
+    errorMsg.value = getApiErrorMessage(err, '认证未能完成，请检查邮箱、密码或网络连接');
   }
 }
 </script>

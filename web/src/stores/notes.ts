@@ -1,3 +1,4 @@
+import axios from 'axios';
 import { defineStore } from 'pinia';
 import api, {
   CreateNoteOptions,
@@ -55,6 +56,57 @@ function clearPollingTimers(pollingMap: Record<string, number>): void {
   }
 }
 
+export function formatNotesErrorMessage(err: unknown, fallback = '操作失败，请稍后重试'): string {
+  if (axios.isAxiosError(err) && !err.response) {
+    if (err.code === 'ECONNABORTED' || err.code === 'ETIMEDOUT' || /timeout/i.test(err.message || '')) {
+      return '请求响应超时，请确认网络畅通后点击重试';
+    }
+    if (isNetworkError(err)) {
+      return getApiErrorMessage(err, fallback);
+    }
+  }
+  if (axios.isAxiosError(err) && err.response) {
+    const status = err.response.status;
+    const serverMsg = (err.response.data as { error?: { message?: string } } | undefined)?.error?.message?.trim();
+    if (status === 401) {
+      return serverMsg ? `${serverMsg}，请重新登录后再试` : '登录状态已过期，请重新登录后再试';
+    }
+    if (status === 403) {
+      return serverMsg
+        ? `${serverMsg}（当前账号暂无此操作权限，请确认账号状态）`
+        : '当前账号暂无此操作权限，请确认登录状态或联系管理员';
+    }
+    if (status === 404) {
+      return serverMsg
+        ? `${serverMsg}（目标内容可能已被删除，请刷新列表确认）`
+        : '未找到目标内容，可能已被删除，请刷新列表后确认';
+    }
+    if (status === 409) {
+      return serverMsg
+        ? `${serverMsg}（内容已被更新，请刷新最新状态后再试）`
+        : '内容版本发生冲突，请刷新最新内容后再试';
+    }
+    if (status === 429) {
+      return serverMsg
+        ? `${serverMsg}（操作过于频繁，请稍候片刻再试）`
+        : '请求过于频繁，请稍候片刻后再试';
+    }
+    if (status >= 500) {
+      return serverMsg
+        ? `${serverMsg}（服务端暂时异常，请稍后点击重试）`
+        : '服务端暂时异常，请稍后点击重试';
+    }
+    if (serverMsg) {
+      return serverMsg;
+    }
+    return fallback;
+  }
+  if (err instanceof Error && err.message) {
+    return err.message;
+  }
+  return getApiErrorMessage(err, fallback);
+}
+
 export const useNotesStore = defineStore('notes', {
   state: () => ({
     notes: [] as Note[],
@@ -79,6 +131,11 @@ export const useNotesStore = defineStore('notes', {
     outboxSyncError: '',
     outboxSyncNotice: '',
   }),
+  getters: {
+    hasMore(state): boolean {
+      return state.notes.length < state.total;
+    },
+  },
   actions: {
     abortAndBindSession(): number {
       clearPollingTimers(this.pollingMap);
@@ -229,7 +286,7 @@ export const useNotesStore = defineStore('notes', {
             if (!isSessionMatch(this.sessionNonce, ctx)) {
               break;
             }
-            this.outboxSyncError = getApiErrorMessage(err, '同步离线草稿失败，请检查网络连接');
+            this.outboxSyncError = formatNotesErrorMessage(err, '同步离线草稿失败，请检查网络连接后重试');
             break;
           }
         }
@@ -310,7 +367,7 @@ export const useNotesStore = defineStore('notes', {
       } catch (err: unknown) {
         if (requestId !== this.requestId || !isSessionMatch(this.sessionNonce, ctx)) return;
         console.error('获取笔记列表失败:', err);
-        this.errorMessage = getApiErrorMessage(err, '加载笔记列表失败，请检查网络或后端服务');
+        this.errorMessage = formatNotesErrorMessage(err, '加载笔记列表失败，请检查网络或后端服务');
 
         if (isUnfilteredFirstPage && isNetworkError(err)) {
           const cached = loadOfflineCache(ctx.ownerEmail, ctx.ownerServer);
@@ -377,7 +434,7 @@ export const useNotesStore = defineStore('notes', {
         if (requestId !== this.requestId || !isSessionMatch(this.sessionNonce, ctx)) return;
         this.lastFailedMore = true;
         console.error('加载更多失败:', err);
-        this.errorMessage = getApiErrorMessage(err, '加载更多笔记失败');
+        this.errorMessage = formatNotesErrorMessage(err, '加载更多笔记失败，请稍后重试');
       } finally {
         if (requestId === this.requestId && isSessionMatch(this.sessionNonce, ctx)) {
           this.loading = false;
@@ -659,6 +716,14 @@ export const useNotesStore = defineStore('notes', {
       this.searchKeyword = keyword;
       this.page = 1;
       this.fetchNotes();
+    },
+
+    applyFilterSnapshot(snapshot: { date?: string; tag?: string; keyword?: string }) {
+      this.selectedDate = snapshot.date ?? '';
+      this.selectedTag = snapshot.tag ?? '';
+      this.searchKeyword = snapshot.keyword ?? '';
+      this.page = 1;
+      return this.fetchNotes(true);
     },
 
     clearFilters() {

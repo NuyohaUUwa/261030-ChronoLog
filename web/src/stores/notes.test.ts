@@ -14,8 +14,8 @@ import api, {
 } from '../api/client';
 import { useAuthStore } from './auth';
 import { useCalendarStore } from './calendar';
-import { useNotesStore } from './notes';
-import { useReviewsStore } from './reviews';
+import { formatNotesErrorMessage, useNotesStore } from './notes';
+import { formatReviewsErrorMessage, useReviewsStore } from './reviews';
 import { useUiStore } from './ui';
 import {
   loadOfflineCache,
@@ -664,5 +664,265 @@ describe('notes/auth/calendar stores & client isolation', () => {
     authStore.setAuthData({ token: 'tok-b', email: 'b@example.com', is_admin: false });
     assert.equal(reviewsStore.reviews.length, 0);
     assert.equal(reviewsStore.activeReviewId, '');
+  });
+
+  it('M4: notesStore exposes hasMore, applyFilterSnapshot (single fetch), and formatNotesErrorMessage', async () => {
+    const authStore = useAuthStore();
+    const notesStore = useNotesStore();
+    authStore.setAuthData({ token: 'tok-a', email: 'a@example.com', is_admin: false });
+
+    assert.equal(notesStore.hasMore, false);
+    notesStore.notes = [makeNote('n1')];
+    notesStore.total = 3;
+    assert.equal(notesStore.hasMore, true);
+    notesStore.total = 1;
+    assert.equal(notesStore.hasMore, false);
+
+    const listCalls: Array<{ date?: string; tag?: string; keyword?: string; page?: number; limit?: number }> = [];
+    api.listNotes = (async (params: { date?: string; tag?: string; keyword?: string; page?: number; limit?: number }) => {
+      listCalls.push(params);
+      return { data: { items: [makeNote('filtered-1')], total: 1, page: 1, limit: 20 } };
+    }) as unknown as typeof api.listNotes;
+
+    notesStore.page = 3;
+    await notesStore.applyFilterSnapshot({ date: '2026-12-05', tag: '工作', keyword: '周报' });
+    assert.equal(listCalls.length, 1);
+    assert.deepEqual(listCalls[0], {
+      date: '2026-12-05',
+      tag: '工作',
+      keyword: '周报',
+      page: 1,
+      limit: 20,
+    });
+    assert.equal(notesStore.selectedDate, '2026-12-05');
+    assert.equal(notesStore.selectedTag, '工作');
+    assert.equal(notesStore.searchKeyword, '周报');
+    assert.equal(notesStore.page, 1);
+
+    const makeAxiosErr = (status?: number, message?: string, code?: string) => ({
+      isAxiosError: true,
+      code,
+      message: message || 'err',
+      response: status ? { status, data: message ? { error: { message } } : {} } : undefined,
+    });
+    assert.match(formatNotesErrorMessage(makeAxiosErr(undefined, 'timeout', 'ECONNABORTED')), /超时/);
+    assert.match(formatNotesErrorMessage(makeAxiosErr(401)), /重新登录/);
+    assert.match(formatNotesErrorMessage(makeAxiosErr(403)), /权限/);
+    assert.match(formatNotesErrorMessage(makeAxiosErr(404)), /未找到|删除/);
+    assert.match(formatNotesErrorMessage(makeAxiosErr(409)), /冲突/);
+    assert.match(formatNotesErrorMessage(makeAxiosErr(429)), /频繁/);
+    assert.match(formatNotesErrorMessage(makeAxiosErr(502)), /服务端暂时异常/);
+  });
+
+  it('M4: reviewsStore enforces concurrent double-submit guards, selectReview, and actionable error messages', async () => {
+    const authStore = useAuthStore();
+    const reviewsStore = useReviewsStore();
+    authStore.setAuthData({ token: 'tok-a', email: 'a@example.com', is_admin: false });
+
+    const baseReview = {
+      id: 'rev-1',
+      title: '周报 1',
+      template: 'weekly_report' as const,
+      start_date: '2026-12-01',
+      end_date: '2026-12-05',
+      note_count: 4,
+      todo_completed_count: 2,
+      todo_pending_count: 1,
+      created_at: '2026-12-05T08:00:00Z',
+      updated_at: '2026-12-05T08:00:00Z',
+      content: '正文',
+    };
+
+    // 1. Concurrent generateReview deduplicates to 1 API call
+    let genCalls = 0;
+    let releaseGen!: () => void;
+    const genGate = new Promise<void>((r) => {
+      releaseGen = r;
+    });
+    api.generateReview = (async () => {
+      genCalls++;
+      await genGate;
+      return { data: baseReview };
+    }) as unknown as typeof api.generateReview;
+
+    const pGen1 = reviewsStore.generateReview({
+      template: 'weekly_report',
+      start_date: '2026-12-01',
+      end_date: '2026-12-05',
+    });
+    const pGen2 = reviewsStore.generateReview({
+      template: 'weekly_report',
+      start_date: '2026-12-01',
+      end_date: '2026-12-05',
+    });
+    assert.equal(reviewsStore.isGenerating, true);
+    releaseGen();
+    const [r1, r2] = await Promise.all([pGen1, pGen2]);
+    assert.equal(genCalls, 1);
+    assert.equal(r1.id, 'rev-1');
+    assert.equal(r2.id, 'rev-1');
+    assert.equal(reviewsStore.isGenerating, false);
+
+    // 2. Concurrent updateReview & regenerateReview deduplicate to 1 call each
+    let updCalls = 0;
+    let releaseUpd!: () => void;
+    const updGate = new Promise<void>((r) => {
+      releaseUpd = r;
+    });
+    api.updateReview = (async (_id: string, payload: UpdateReviewPayload) => {
+      updCalls++;
+      await updGate;
+      return { data: { ...baseReview, title: payload.title || baseReview.title } };
+    }) as unknown as typeof api.updateReview;
+    const pUpd1 = reviewsStore.updateReview('rev-1', { title: '并发更新' });
+    const pUpd2 = reviewsStore.updateReview('rev-1', { title: '并发更新' });
+    assert.equal(reviewsStore.isSaving, true);
+    releaseUpd();
+    await Promise.all([pUpd1, pUpd2]);
+    assert.equal(updCalls, 1);
+    assert.equal(reviewsStore.isSaving, false);
+
+    let regenCalls = 0;
+    let releaseRegen!: () => void;
+    const regenGate = new Promise<void>((r) => {
+      releaseRegen = r;
+    });
+    api.regenerateReview = (async () => {
+      regenCalls++;
+      await regenGate;
+      return { data: { ...baseReview, content: '重新生成正文' } };
+    }) as unknown as typeof api.regenerateReview;
+    const pRegen1 = reviewsStore.regenerateReview('rev-1');
+    const pRegen2 = reviewsStore.regenerateReview('rev-1');
+    assert.equal(reviewsStore.isRegenerating, true);
+    releaseRegen();
+    await Promise.all([pRegen1, pRegen2]);
+    assert.equal(regenCalls, 1);
+    assert.equal(reviewsStore.isRegenerating, false);
+
+    // 3. deleteReview locks out updateReview & regenerateReview on same id and deduplicates concurrent delete
+    let delCalls = 0;
+    let releaseDel!: () => void;
+    const delGate = new Promise<void>((r) => {
+      releaseDel = r;
+    });
+    api.deleteReview = (async (id: string) => {
+      delCalls++;
+      await delGate;
+      return { data: { status: 'deleted', id } };
+    }) as unknown as typeof api.deleteReview;
+    const pDel1 = reviewsStore.deleteReview('rev-1');
+    const pDel2 = reviewsStore.deleteReview('rev-1');
+    assert.equal(reviewsStore.isDeleting, true);
+    await assert.rejects(() => reviewsStore.updateReview('rev-1', { title: 'x' }), /删除中/);
+    await assert.rejects(() => reviewsStore.regenerateReview('rev-1'), /删除中/);
+    releaseDel();
+    await Promise.all([pDel1, pDel2]);
+    assert.equal(delCalls, 1);
+    assert.equal(reviewsStore.isDeleting, false);
+
+    // 4. selectReview and formatReviewsErrorMessage
+    reviewsStore.reviews = [baseReview, { ...baseReview, id: 'rev-2', title: '周报 2' }];
+    reviewsStore.selectReview('rev-2');
+    assert.equal(reviewsStore.activeReview?.id, 'rev-2');
+
+    const makeAxiosErr = (status?: number, message?: string, code?: string) => ({
+      isAxiosError: true,
+      code,
+      message: message || 'err',
+      response: status ? { status, data: message ? { error: { message } } : {} } : undefined,
+    });
+    assert.match(formatReviewsErrorMessage(makeAxiosErr(undefined, 'timeout', 'ECONNABORTED')), /超时/);
+    assert.match(formatReviewsErrorMessage(makeAxiosErr(403)), /配额|权限/);
+    assert.match(formatReviewsErrorMessage(makeAxiosErr(500)), /服务端暂时异常/);
+  });
+
+  it('M4 regression: reviewsStore coalesces concurrent per-ID updates and keeps delete lockout across overlapping IDs', async () => {
+    const authStore = useAuthStore();
+    const reviewsStore = useReviewsStore();
+    authStore.setAuthData({ token: 'tok-a', email: 'a@example.com', is_admin: false });
+
+    const makeReviewItem = (id: string) => ({
+      id,
+      title: `复盘 ${id}`,
+      template: 'weekly_report' as const,
+      start_date: '2026-12-01',
+      end_date: '2026-12-05',
+      note_count: 2,
+      todo_completed_count: 1,
+      todo_pending_count: 0,
+      created_at: '2026-12-05T08:00:00Z',
+      updated_at: '2026-12-05T08:00:00Z',
+      content: `内容 ${id}`,
+    });
+    reviewsStore.reviews = [makeReviewItem('rev-1'), makeReviewItem('rev-2')];
+    reviewsStore.total = 2;
+
+    // 1. Concurrent updateReview('rev-1') + updateReview('rev-2') + duplicate updateReview('rev-1')
+    const updateCallsById: Record<string, number> = { 'rev-1': 0, 'rev-2': 0 };
+    let releaseUpd1!: () => void;
+    let releaseUpd2!: () => void;
+    const updGate1 = new Promise<void>((r) => {
+      releaseUpd1 = r;
+    });
+    const updGate2 = new Promise<void>((r) => {
+      releaseUpd2 = r;
+    });
+    api.updateReview = (async (id: string, payload: UpdateReviewPayload) => {
+      updateCallsById[id] = (updateCallsById[id] || 0) + 1;
+      await (id === 'rev-1' ? updGate1 : updGate2);
+      return { data: { ...makeReviewItem(id), title: payload.title || id } };
+    }) as unknown as typeof api.updateReview;
+
+    const pU1a = reviewsStore.updateReview('rev-1', { title: '更新1' });
+    const pU2 = reviewsStore.updateReview('rev-2', { title: '更新2' });
+    // savingId moved to 'rev-2', yet rev-1 is still inFlightUpdate and must coalesce cleanly
+    const pU1b = reviewsStore.updateReview('rev-1', { title: '重复更新1' });
+    assert.equal(reviewsStore.isSaving, true);
+
+    releaseUpd2();
+    await pU2;
+    assert.equal(reviewsStore.isSaving, true);
+    assert.equal(reviewsStore.savingId, 'rev-1');
+
+    releaseUpd1();
+    const [u1a, u1b] = await Promise.all([pU1a, pU1b]);
+    assert.equal(updateCallsById['rev-1'], 1);
+    assert.equal(updateCallsById['rev-2'], 1);
+    assert.equal(u1a.title, '更新1');
+    assert.equal(u1b.title, '更新1');
+    assert.equal(reviewsStore.isSaving, false);
+    assert.equal(reviewsStore.savingId, '');
+
+    // 2. Concurrent deleteReview('rev-1') + deleteReview('rev-2') must still lock out update/regenerate on 'rev-1'
+    let releaseDel1!: () => void;
+    let releaseDel2!: () => void;
+    const delGate1 = new Promise<void>((r) => {
+      releaseDel1 = r;
+    });
+    const delGate2 = new Promise<void>((r) => {
+      releaseDel2 = r;
+    });
+    api.deleteReview = (async (id: string) => {
+      await (id === 'rev-1' ? delGate1 : delGate2);
+      return { data: { status: 'deleted', id } };
+    }) as unknown as typeof api.deleteReview;
+
+    const pD1 = reviewsStore.deleteReview('rev-1');
+    const pD2 = reviewsStore.deleteReview('rev-2');
+    // deletingId is now 'rev-2', but rev-1 must remain locked against updateReview & regenerateReview
+    await assert.rejects(() => reviewsStore.updateReview('rev-1', { title: 'bypass' }), /删除中/);
+    await assert.rejects(() => reviewsStore.regenerateReview('rev-1'), /删除中/);
+
+    releaseDel2();
+    await pD2;
+    assert.equal(reviewsStore.isDeleting, true);
+    assert.equal(reviewsStore.deletingId, 'rev-1');
+
+    releaseDel1();
+    await pD1;
+    assert.equal(reviewsStore.isDeleting, false);
+    assert.equal(reviewsStore.deletingId, '');
+    assert.equal(reviewsStore.reviews.length, 0);
   });
 });

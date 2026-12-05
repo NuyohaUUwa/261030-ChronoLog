@@ -6,10 +6,26 @@
     <link rel="apple-touch-icon" href="/icons/apple-touch-icon.png" />
     <link rel="manifest" href="/manifest.webmanifest" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
-    <meta name="theme-color" content="#f2fbf7" />
+    <meta name="theme-color" content="#f6f8f7" />
+    <meta name="description" content="ChronoLog · 极简随手记事、AI 复盘与双模时光日历" />
     <title>ChronoLog · 时光足迹</title>
+    <script>
+      (function () {
+        try {
+          var saved = localStorage.getItem('chronolog_theme');
+          var theme = saved === 'midnight' || saved === 'parchment' || saved === 'aurora' ? saved : 'aurora';
+          var root = document.documentElement;
+          root.setAttribute('data-theme', theme);
+          root.classList.toggle('dark', theme === 'midnight');
+          root.style.colorScheme = theme === 'midnight' ? 'dark' : 'light';
+          var statusColors = { aurora: '#f6f8f7', midnight: '#0b101b', parchment: '#f5efe2' };
+          var meta = document.querySelector('meta[name="theme-color"]');
+          if (meta) meta.setAttribute('content', statusColors[theme] || '#f6f8f7');
+        } catch (e) {}
+      })();
+    </script>
   </head>
-  <body class="antialiased selection:bg-brand-500 selection:text-white">
+  <body class="antialiased">
     <div id="app"></div>
     <script type="module" src="/src/main.ts"></script>
   </body>

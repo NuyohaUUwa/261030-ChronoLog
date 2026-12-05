@@ -7,6 +7,24 @@ export default {
   darkMode: 'class',
   theme: {
     extend: {
+      fontFamily: {
+        sans: ['var(--cl-font-sans)'],
+        mono: ['var(--cl-font-mono)'],
+      },
+      borderRadius: {
+        outer: 'var(--cl-radius-outer)',
+        inner: 'var(--cl-radius-inner)',
+        control: 'var(--cl-radius-control)',
+        pill: 'var(--cl-radius-pill)',
+      },
+      transitionDuration: {
+        fast: 'var(--cl-duration-fast)',
+        base: 'var(--cl-duration-base)',
+        slow: 'var(--cl-duration-slow)',
+      },
+      transitionTimingFunction: {
+        'cl-out': 'var(--cl-ease-out)',
+      },
       colors: {
         brand: {
           50: 'rgb(var(--brand-50) / <alpha-value>)',
@@ -19,8 +37,16 @@ export default {
           700: 'rgb(var(--brand-700) / <alpha-value>)',
           800: 'rgb(var(--brand-800) / <alpha-value>)',
           900: 'rgb(var(--brand-900) / <alpha-value>)',
-        }
-      }
+        },
+      },
+      typography: {
+        DEFAULT: {
+          css: {
+            maxWidth: 'var(--cl-measure-prose)',
+            lineHeight: 'var(--cl-line-height-body)',
+          },
+        },
+      },
     },
   },
   plugins: [

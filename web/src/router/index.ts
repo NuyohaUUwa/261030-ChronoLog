@@ -1,9 +1,16 @@
 import { createRouter, createWebHistory } from 'vue-router';
 import HomeView from '../views/HomeView.vue';
-import ReviewsView from '../views/ReviewsView.vue';
-import CalendarView from '../views/CalendarView.vue';
-import SettingsView from '../views/SettingsView.vue';
-import LoginView from '../views/LoginView.vue';
+
+export type PageMode = 'operate' | 'read' | 'config' | 'auth';
+
+declare module 'vue-router' {
+  interface RouteMeta {
+    requiresAuth?: boolean;
+    guestOnly?: boolean;
+    title?: string;
+    mode?: PageMode;
+  }
+}
 
 const router = createRouter({
   history: createWebHistory(),
@@ -11,32 +18,32 @@ const router = createRouter({
     {
       path: '/login',
       name: 'login',
-      component: LoginView,
-      meta: { guestOnly: true },
+      component: () => import('../views/LoginView.vue'),
+      meta: { guestOnly: true, title: '登录与注册', mode: 'auth' },
     },
     {
       path: '/',
       name: 'home',
       component: HomeView,
-      meta: { requiresAuth: true },
+      meta: { requiresAuth: true, title: '随手记事', mode: 'operate' },
     },
     {
       path: '/reviews',
       name: 'reviews',
-      component: ReviewsView,
-      meta: { requiresAuth: true },
+      component: () => import('../views/ReviewsView.vue'),
+      meta: { requiresAuth: true, title: 'AI 复盘', mode: 'read' },
     },
     {
       path: '/calendar',
       name: 'calendar',
-      component: CalendarView,
-      meta: { requiresAuth: true },
+      component: () => import('../views/CalendarView.vue'),
+      meta: { requiresAuth: true, title: '时光日历', mode: 'read' },
     },
     {
       path: '/settings',
       name: 'settings',
-      component: SettingsView,
-      meta: { requiresAuth: true },
+      component: () => import('../views/SettingsView.vue'),
+      meta: { requiresAuth: true, title: '偏好与设置', mode: 'config' },
     },
     {
       path: '/:pathMatch(.*)*',
@@ -59,6 +66,12 @@ router.beforeEach((to, _from, next) => {
   } else {
     next();
   }
+});
+
+router.afterEach((to) => {
+  if (typeof document === 'undefined') return;
+  const pageTitle = to.meta.title;
+  document.title = pageTitle ? `${pageTitle} · ChronoLog` : 'ChronoLog';
 });
 
 export default router;
