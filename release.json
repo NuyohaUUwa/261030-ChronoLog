@@ -1,6 +1,7 @@
 {
-  "binary_sha256": "b181db8b40f7f08ada2abb6074eec8bca61343995a49ceb9fb6b11f530bf96e6",
-  "built_at": "2026-11-19T16:49:17.5069878Z",
-  "source_commit": "2008de9",
+  "version": "1.2.0",
+  "binary_sha256": "5c251a68d55bbf628dea94ad8f82743edaa8ddb1f1badf445425ace5c6a899d6",
+  "built_at": "2026-12-05T09:58:49.5764967Z",
+  "source_commit": "607222b",
   "target": "linux/amd64"
 }
