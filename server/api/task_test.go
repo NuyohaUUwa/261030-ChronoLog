@@ -32,6 +32,13 @@ func (a *controlledAI) ProcessNote(ctx context.Context, p *llm.PromptPayload) (*
 	return &llm.Result{PolishedContent: "AI正文", Tags: []string{"AI标签"}, Reminders: []storage.Reminder{{ID: "r", Title: "AI提醒"}}}, nil
 }
 
+func (a *controlledAI) GenerateMarkdown(ctx context.Context, systemPrompt, userPrompt string, temperature float64, maxTokens int) (string, error) {
+	if a.fail {
+		return "", errors.New("PRIVATE_CANARY")
+	}
+	return "# 模拟复盘\n- 测试内容", nil
+}
+
 func TestTaskAndEditIsolation(t *testing.T) {
 	for _, scenario := range []string{"old-success", "old-failure", "user-clear"} {
 		t.Run(scenario, func(t *testing.T) {

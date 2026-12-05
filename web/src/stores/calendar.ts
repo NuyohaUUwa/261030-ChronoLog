@@ -2,7 +2,6 @@ import { defineStore } from 'pinia';
 import api, {
   CalendarReminderDate,
   HeatmapSummary,
-  InsightsSummary,
   isNetworkError,
   resolveApiBaseUrl,
   TagCount,
@@ -19,10 +18,8 @@ export const useCalendarStore = defineStore('calendar', {
     reminderDates: [] as CalendarReminderDate[],
     tags: [] as TagCount[],
     heatmap: null as HeatmapSummary | null,
-    insights: null as InsightsSummary | null,
     loading: false,
     heatmapLoading: false,
-    insightsLoading: false,
     offlineMode: false,
     offlineCachedAt: '',
     sessionNonce: 0,
@@ -167,50 +164,10 @@ export const useCalendarStore = defineStore('calendar', {
         }
       }
     },
-    async fetchInsights() {
-      const sessionNonce = this.sessionNonce;
-      const authStore = useAuthStore();
-      const email = (authStore.email || '').trim();
-      const token = authStore.token || '';
-      const serverUrl = resolveApiBaseUrl();
-      const isSameSession = () => {
-        const cur = useAuthStore();
-        return (
-          this.sessionNonce === sessionNonce &&
-          cur.token === token &&
-          (cur.email || '').trim().toLowerCase() === email.toLowerCase() &&
-          resolveApiBaseUrl() === serverUrl
-        );
-      };
-
-      this.insightsLoading = true;
-      try {
-        const res = await api.getInsights();
-        if (!isSameSession()) return;
-        this.insights = res.data;
-        updateOfflineCache(email, { insights: this.insights }, serverUrl);
-      } catch (err) {
-        if (!isSameSession()) return;
-        console.error('获取统计洞察失败:', err);
-        if (isNetworkError(err)) {
-          const cached = loadOfflineCache(email, serverUrl);
-          if (cached?.insights) {
-            this.insights = cached.insights;
-            this.offlineMode = true;
-            this.offlineCachedAt = cached.cachedAt;
-          }
-        }
-      } finally {
-        if (isSameSession()) {
-          this.insightsLoading = false;
-        }
-      }
-    },
     refreshAllLinkedStats() {
       this.fetchSummary();
       this.fetchTags();
       this.fetchHeatmap();
-      this.fetchInsights();
     },
     resetState() {
       const now = new Date();
@@ -222,10 +179,8 @@ export const useCalendarStore = defineStore('calendar', {
       this.reminderDates = [];
       this.tags = [];
       this.heatmap = null;
-      this.insights = null;
       this.loading = false;
       this.heatmapLoading = false;
-      this.insightsLoading = false;
       this.offlineMode = false;
       this.offlineCachedAt = '';
     },

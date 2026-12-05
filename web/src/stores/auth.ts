@@ -3,6 +3,7 @@ import api, { AuthUserPayload, NotifyChannelMode, resolveApiBaseUrl } from '../a
 import router from '../router';
 import { useNotesStore } from './notes';
 import { useCalendarStore } from './calendar';
+import { useReviewsStore } from './reviews';
 import { useUiStore } from './ui';
 
 function readStorage(key: string): string | null {
@@ -142,6 +143,7 @@ export const useAuthStore = defineStore('auth', {
       if (this.email && this.email.toLowerCase() !== data.email.toLowerCase()) {
         notesStore.resetState();
         useCalendarStore().resetState();
+        useReviewsStore().resetState();
         useUiStore().resetState();
       } else {
         notesStore.abortAndBindSession();
@@ -236,6 +238,7 @@ export const useAuthStore = defineStore('auth', {
       removeStorage('ai_calls_today');
       useNotesStore().resetState();
       useCalendarStore().resetState();
+      useReviewsStore().resetState();
       useUiStore().resetState();
     },
     logout() {

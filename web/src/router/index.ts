@@ -1,9 +1,9 @@
 import { createRouter, createWebHistory } from 'vue-router';
 import HomeView from '../views/HomeView.vue';
-import LoginView from '../views/LoginView.vue';
+import ReviewsView from '../views/ReviewsView.vue';
 import CalendarView from '../views/CalendarView.vue';
-import SearchView from '../views/SearchView.vue';
 import SettingsView from '../views/SettingsView.vue';
+import LoginView from '../views/LoginView.vue';
 
 const router = createRouter({
   history: createWebHistory(),
@@ -21,15 +21,15 @@ const router = createRouter({
       meta: { requiresAuth: true },
     },
     {
-      path: '/calendar',
-      name: 'calendar',
-      component: CalendarView,
+      path: '/reviews',
+      name: 'reviews',
+      component: ReviewsView,
       meta: { requiresAuth: true },
     },
     {
-      path: '/search',
-      name: 'search',
-      component: SearchView,
+      path: '/calendar',
+      name: 'calendar',
+      component: CalendarView,
       meta: { requiresAuth: true },
     },
     {

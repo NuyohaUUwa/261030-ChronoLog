@@ -179,7 +179,6 @@ export const useNotesStore = defineStore('notes', {
       const calendarStore = useCalendarStore();
       calendarStore.fetchSummary();
       calendarStore.fetchHeatmap();
-      calendarStore.fetchInsights();
     },
 
     async syncOutboxDrafts() {
@@ -602,7 +601,6 @@ export const useNotesStore = defineStore('notes', {
       const calendarStore = useCalendarStore();
       calendarStore.fetchSummary();
       calendarStore.fetchHeatmap();
-      calendarStore.fetchInsights();
     },
 
     async completeReminder(noteId: string, remId: string) {

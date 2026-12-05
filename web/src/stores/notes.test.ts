@@ -10,10 +10,12 @@ import api, {
   resolveApiBaseUrl,
   setNativeApiBaseUrl,
   UpdateNotePayload,
+  UpdateReviewPayload,
 } from '../api/client';
 import { useAuthStore } from './auth';
 import { useCalendarStore } from './calendar';
 import { useNotesStore } from './notes';
+import { useReviewsStore } from './reviews';
 import { useUiStore } from './ui';
 import {
   loadOfflineCache,
@@ -89,8 +91,12 @@ let origReopenReminder: typeof api.reopenReminder;
 let origGetCalendarSummary: typeof api.getCalendarSummary;
 let origGetTags: typeof api.getTags;
 let origGetHeatmap: typeof api.getHeatmap;
-let origGetInsights: typeof api.getInsights;
 let origGetMe: typeof api.getMe;
+let origListReviews: typeof api.listReviews;
+let origGenerateReview: typeof api.generateReview;
+let origUpdateReview: typeof api.updateReview;
+let origDeleteReview: typeof api.deleteReview;
+let origRegenerateReview: typeof api.regenerateReview;
 let origAdapter: typeof apiClient.defaults.adapter;
 
 describe('notes/auth/calendar stores & client isolation', () => {
@@ -114,8 +120,12 @@ describe('notes/auth/calendar stores & client isolation', () => {
     origGetCalendarSummary = api.getCalendarSummary;
     origGetTags = api.getTags;
     origGetHeatmap = api.getHeatmap;
-    origGetInsights = api.getInsights;
     origGetMe = api.getMe;
+    origListReviews = api.listReviews;
+    origGenerateReview = api.generateReview;
+    origUpdateReview = api.updateReview;
+    origDeleteReview = api.deleteReview;
+    origRegenerateReview = api.regenerateReview;
     origAdapter = apiClient.defaults.adapter;
 
     api.getCalendarSummary = (async () => ({ data: { active_dates: [], reminder_dates: [] } })) as unknown as typeof api.getCalendarSummary;
@@ -123,25 +133,6 @@ describe('notes/auth/calendar stores & client isolation', () => {
     api.getHeatmap = (async () => ({
       data: { year: 2026, days: [], total_notes: 0, active_days: 0, current_streak: 0, longest_streak: 0 },
     })) as unknown as typeof api.getHeatmap;
-    api.getInsights = (async () => ({
-      data: {
-        total_notes: 0,
-        total_words: 0,
-        active_days: 0,
-        current_streak: 0,
-        longest_streak: 0,
-        reminders_total: 0,
-        reminders_completed: 0,
-        completion_rate: 0,
-        time_capsule_total: 0,
-        time_capsule_locked: 0,
-        time_capsule_unlocked: 0,
-        mood_distribution: {},
-        peak_hour: 9,
-        persona_title: 'test',
-        badges: [],
-      },
-    })) as unknown as typeof api.getInsights;
     api.getMe = (async () => ({
       data: { email: useAuthStore().email, is_admin: false },
     })) as unknown as typeof api.getMe;
@@ -164,8 +155,12 @@ describe('notes/auth/calendar stores & client isolation', () => {
     api.getCalendarSummary = origGetCalendarSummary;
     api.getTags = origGetTags;
     api.getHeatmap = origGetHeatmap;
-    api.getInsights = origGetInsights;
     api.getMe = origGetMe;
+    api.listReviews = origListReviews;
+    api.generateReview = origGenerateReview;
+    api.updateReview = origUpdateReview;
+    api.deleteReview = origDeleteReview;
+    api.regenerateReview = origRegenerateReview;
     apiClient.defaults.adapter = origAdapter;
   });
 
@@ -343,10 +338,11 @@ describe('notes/auth/calendar stores & client isolation', () => {
     assert.equal(mockStorage.getItem('token'), 'tok-b');
   });
 
-  it('P1 #3: setNativeApiBaseUrl resets notes/calendar/ui memory state', () => {
+  it('P1 #3: setNativeApiBaseUrl resets notes/calendar/reviews/ui memory state', () => {
     const authStore = useAuthStore();
     const notesStore = useNotesStore();
     const calendarStore = useCalendarStore();
+    const reviewsStore = useReviewsStore();
     const uiStore = useUiStore();
 
     authStore.setAuthData({ token: 'tok-a', email: 'same@example.com', is_admin: false });
@@ -354,7 +350,24 @@ describe('notes/auth/calendar stores & client isolation', () => {
     notesStore.total = 1;
     notesStore.offlineMode = true;
     calendarStore.activeDates = ['2026-11-20'];
-    uiStore.openSerendipity();
+    reviewsStore.reviews = [
+      {
+        id: 'rev-1',
+        title: '周报',
+        template: 'weekly_report',
+        start_date: '2026-11-16',
+        end_date: '2026-11-20',
+        note_count: 3,
+        todo_completed_count: 2,
+        todo_pending_count: 1,
+        created_at: '2026-11-20T09:00:00Z',
+        updated_at: '2026-11-20T09:00:00Z',
+        content: '# 周报',
+      },
+    ];
+    reviewsStore.total = 1;
+    reviewsStore.activeReviewId = 'rev-1';
+    uiStore.triggerHighlightNote('note-1');
 
     const prevNonce = notesStore.sessionNonce;
     setNativeApiBaseUrl('https://server-b.chronolog.test/api/v1');
@@ -364,7 +377,9 @@ describe('notes/auth/calendar stores & client isolation', () => {
     assert.equal(notesStore.offlineMode, false);
     assert.ok(notesStore.sessionNonce > prevNonce);
     assert.equal(calendarStore.activeDates.length, 0);
-    assert.equal(uiStore.showSerendipity, false);
+    assert.equal(reviewsStore.reviews.length, 0);
+    assert.equal(reviewsStore.activeReviewId, '');
+    assert.equal(uiStore.highlightNoteId, '');
   });
 
   it('P2 #1: syncOutboxDrafts sends client_request_id and handles deduplicated 200 without duplicating total', async () => {
@@ -584,5 +599,70 @@ describe('notes/auth/calendar stores & client isolation', () => {
     authStore.clearLocalAuth();
     assert.equal(authStore.notifyChannelMode, 'inherit');
     assert.equal(authStore.defaultNotifyChannel, '');
+  });
+
+  it('Stage 2: reviewsStore supports CRUD, regenerate, and session isolation on account switch/logout', async () => {
+    const authStore = useAuthStore();
+    const reviewsStore = useReviewsStore();
+    authStore.setAuthData({ token: 'tok-a', email: 'a@example.com', is_admin: false });
+
+    const sample = {
+      id: 'rev-1',
+      title: '本周工作周报',
+      template: 'weekly_report' as const,
+      start_date: '2026-12-01',
+      end_date: '2026-12-04',
+      note_count: 5,
+      todo_completed_count: 3,
+      todo_pending_count: 1,
+      created_at: '2026-12-04T10:00:00Z',
+      updated_at: '2026-12-04T10:00:00Z',
+      content: '## 本周产出\n- 完成阶段二前端改造',
+    };
+
+    api.listReviews = (async () => ({
+      data: { reviews: [sample], total: 1 },
+    })) as unknown as typeof api.listReviews;
+
+    await reviewsStore.fetchReviews();
+    assert.equal(reviewsStore.reviews.length, 1);
+    assert.equal(reviewsStore.activeReview?.id, 'rev-1');
+
+    api.generateReview = (async () => ({
+      data: { ...sample, id: 'rev-2', title: '今日总结', template: 'daily_summary' as const },
+    })) as unknown as typeof api.generateReview;
+
+    await reviewsStore.generateReview({
+      template: 'daily_summary',
+      start_date: '2026-12-04',
+      end_date: '2026-12-04',
+    });
+    assert.equal(reviewsStore.reviews.length, 2);
+    assert.equal(reviewsStore.total, 2);
+    assert.equal(reviewsStore.activeReviewId, 'rev-2');
+
+    api.updateReview = (async (_id: string, payload: UpdateReviewPayload) => ({
+      data: { ...sample, id: 'rev-2', title: payload.title || '今日总结', content: payload.content || sample.content },
+    })) as unknown as typeof api.updateReview;
+    await reviewsStore.updateReview('rev-2', { title: '修订后的今日总结', content: '新正文' });
+    assert.equal(reviewsStore.activeReview?.title, '修订后的今日总结');
+
+    api.regenerateReview = (async () => ({
+      data: { ...sample, id: 'rev-2', title: '重新生成的今日总结', content: '重生正文' },
+    })) as unknown as typeof api.regenerateReview;
+    await reviewsStore.regenerateReview('rev-2', { template: 'daily_summary' });
+    assert.equal(reviewsStore.activeReview?.content, '重生正文');
+
+    api.deleteReview = (async (id: string) => ({
+      data: { status: 'deleted', id },
+    })) as unknown as typeof api.deleteReview;
+    await reviewsStore.deleteReview('rev-2');
+    assert.equal(reviewsStore.reviews.length, 1);
+    assert.equal(reviewsStore.activeReviewId, 'rev-1');
+
+    // Account switch resets reviews state cleanly
+    authStore.setAuthData({ token: 'tok-b', email: 'b@example.com', is_admin: false });
+    assert.equal(reviewsStore.reviews.length, 0);
+    assert.equal(reviewsStore.activeReviewId, '');
   });
 });

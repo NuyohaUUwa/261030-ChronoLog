@@ -1,15 +1,16 @@
 <template>
-  <div class="cl-card rounded-2xl p-4 transition-colors">
-    <div class="flex items-center justify-between gap-2 mb-3">
-      <h4 class="text-xs font-semibold cl-text flex items-center space-x-1.5">
+  <div class="cl-card rounded-2xl p-3.5 transition-colors">
+    <div class="flex items-center justify-between gap-2 mb-2.5 px-0.5">
+      <h4 class="text-xs font-semibold cl-text flex items-center gap-1.5">
         <TagIcon class="w-3.5 h-3.5 cl-accent-text" />
-        <span>{{ viewMode === 'tree' ? '层级标签树' : '灵感标签云' }}</span>
-        <span class="text-[10px] font-normal cl-text-muted">({{ calendarStore.tags.length }})</span>
+        <span>标签</span>
+        <span class="text-[11px] font-normal cl-text-muted tabular-nums">{{ calendarStore.tags.length }}</span>
       </h4>
 
-      <div class="flex items-center space-x-1">
+      <div class="flex items-center gap-1">
         <button
           v-if="notesStore.selectedTag"
+          type="button"
           @click="notesStore.setSelectedTag('')"
           class="px-2 py-0.5 rounded-md text-[11px] cl-accent-soft font-medium hover:opacity-85 transition-opacity"
           title="清除当前标签筛选"
@@ -17,67 +18,72 @@
           全部
         </button>
         <button
+          type="button"
           @click="toggleViewMode"
-          class="px-2 py-0.5 rounded-lg text-[11px] font-medium cl-subtle cl-text-secondary hover:opacity-85 border cl-border-soft transition-all"
-          :title="viewMode === 'tree' ? '切换为标签云视图' : '切换为树状导航视图'"
+          class="p-1 rounded-md cl-text-muted hover:cl-text hover:bg-black/[0.04] dark:hover:bg-white/[0.06] transition-colors"
+          :title="viewMode === 'tree' ? '切换为标签云' : '切换为层级树'"
+          :aria-label="viewMode === 'tree' ? '切换为标签云视图' : '切换为层级树视图'"
         >
-          {{ viewMode === 'tree' ? '☁️ 标签云' : '🌳 树状导航' }}
+          <Cloud v-if="viewMode === 'tree'" class="w-3.5 h-3.5" />
+          <FolderTree v-else class="w-3.5 h-3.5" />
         </button>
       </div>
     </div>
 
-    <div v-if="calendarStore.tags.length === 0" class="py-4 text-center text-xs cl-text-muted">
-      暂无标签，记录带分类的笔记后自动生成
+    <div v-if="calendarStore.tags.length === 0" class="py-5 text-center text-xs cl-text-muted">
+      记录后将自动归类标签
     </div>
 
-    <!-- 🌳 多层级可折叠树状导航 -->
-    <div v-else-if="viewMode === 'tree'" class="space-y-0.5 max-h-72 overflow-y-auto pr-0.5">
+    <!-- 多层级可折叠树状导航 -->
+    <div v-else-if="viewMode === 'tree'" class="space-y-0.5 max-h-[calc(100vh-11rem)] overflow-y-auto pr-0.5">
       <div
         v-for="row in visibleRows"
         :key="row.node.fullPath"
-        @click="selectTag(row.node.fullPath)"
-        class="group flex items-center justify-between rounded-xl py-1.5 pr-2.5 text-xs cursor-pointer transition-all select-none"
-        :style="{ paddingLeft: `${row.depth * 14 + 6}px` }"
+        class="group flex items-center justify-between rounded-lg py-1.5 pr-2 text-xs transition-colors"
+        :style="{ paddingLeft: `${row.depth * 12 + 4}px` }"
         :class="
           isTagSelected(row.node.fullPath)
-            ? 'bg-brand-600 text-white font-semibold shadow-sm'
+            ? 'bg-brand-600 text-white font-medium'
             : isAncestorOfSelected(row.node.fullPath)
               ? 'cl-accent-soft cl-accent-text font-medium'
-              : 'cl-text-secondary hover:bg-black/5 dark:hover:bg-white/10'
+              : 'cl-text-secondary hover:bg-black/[0.04] dark:hover:bg-white/[0.05]'
         "
       >
-        <div class="flex items-center min-w-0 flex-1 space-x-1">
+        <div class="flex items-center min-w-0 flex-1 gap-1">
           <button
             v-if="row.hasChildren"
             type="button"
             @click.stop="toggleExpand(row.node.fullPath)"
             class="p-0.5 rounded hover:bg-black/10 dark:hover:bg-white/10 transition-colors shrink-0"
+            :aria-label="row.isExpanded ? `折叠 ${row.node.name}` : `展开 ${row.node.name}`"
             :title="row.isExpanded ? '折叠子分类' : '展开子分类'"
           >
             <ChevronDown v-if="row.isExpanded" class="w-3.5 h-3.5" />
             <ChevronRight v-else class="w-3.5 h-3.5" />
           </button>
-          <span v-else class="w-4 shrink-0 inline-flex items-center justify-center opacity-50">
+          <span v-else class="w-4 shrink-0 inline-flex items-center justify-center opacity-45">
             <Hash class="w-3 h-3" />
           </span>
 
-          <FolderOpen v-if="row.hasChildren && row.isExpanded" class="w-3.5 h-3.5 shrink-0 opacity-80" />
-          <Folder v-else-if="row.hasChildren" class="w-3.5 h-3.5 shrink-0 opacity-75" />
-
-          <span class="truncate">{{ row.node.name }}</span>
+          <button
+            type="button"
+            @click="selectTag(row.node.fullPath)"
+            :aria-pressed="isTagSelected(row.node.fullPath)"
+            class="flex items-center min-w-0 flex-1 gap-1.5 text-left"
+          >
+            <FolderOpen v-if="row.hasChildren && row.isExpanded" class="w-3.5 h-3.5 shrink-0 opacity-75" />
+            <Folder v-else-if="row.hasChildren" class="w-3.5 h-3.5 shrink-0 opacity-70" />
+            <span class="truncate">{{ row.node.name }}</span>
+          </button>
         </div>
 
         <span
-          class="ml-2 shrink-0 px-1.5 py-0.2 rounded-full text-[10px] font-medium"
-          :class="
-            isTagSelected(row.node.fullPath)
-              ? 'bg-white/20 text-white'
-              : 'cl-subtle cl-text-muted'
-          "
+          class="ml-2 shrink-0 text-[11px] tabular-nums"
+          :class="isTagSelected(row.node.fullPath) ? 'text-white/85' : 'cl-text-muted'"
           :title="
             row.hasChildren && row.node.directCount > 0
-              ? `直属 ${row.node.directCount} 次，含子分类共 ${row.node.totalCount} 次`
-              : `共 ${row.node.totalCount} 次引用`
+              ? `直属 ${row.node.directCount} 条，含子分类共 ${row.node.totalCount} 条`
+              : `共 ${row.node.totalCount} 条`
           "
         >
           {{ row.node.totalCount }}
@@ -85,24 +91,25 @@
       </div>
     </div>
 
-    <!-- ☁️ 标签云视图 -->
-    <div v-else class="flex flex-wrap gap-1.5 max-h-72 overflow-y-auto pt-0.5">
+    <!-- 标签云视图 -->
+    <div v-else class="flex flex-wrap gap-1.5 max-h-[calc(100vh-11rem)] overflow-y-auto pt-0.5">
       <button
         v-for="item in sortedCloudTags"
         :key="item.tag"
+        type="button"
         @click="selectTag(item.tag)"
-        class="px-2.5 py-1 rounded-xl font-medium transition-all inline-flex items-center space-x-1"
-        :class="[
-          cloudSizeClass(item.count),
+        :aria-pressed="notesStore.selectedTag === item.tag"
+        class="px-2 py-1 rounded-lg text-xs font-medium transition-colors inline-flex items-center gap-1"
+        :class="
           notesStore.selectedTag === item.tag
-            ? 'bg-brand-600 text-white shadow-sm'
-            : 'cl-subtle cl-text-secondary hover:opacity-85',
-        ]"
+            ? 'bg-brand-600 text-white'
+            : 'cl-subtle cl-text-secondary hover:cl-text'
+        "
       >
         <span>#{{ item.tag }}</span>
         <span
-          class="text-[10px] px-1.5 rounded-full"
-          :class="notesStore.selectedTag === item.tag ? 'bg-white/20 text-white' : 'opacity-70'"
+          class="text-[10px] tabular-nums"
+          :class="notesStore.selectedTag === item.tag ? 'text-white/80' : 'cl-text-muted'"
         >
           {{ item.count }}
         </span>
@@ -119,6 +126,8 @@ import {
   ChevronDown,
   Folder,
   FolderOpen,
+  FolderTree,
+  Cloud,
   Hash,
 } from 'lucide-vue-next';
 import { useCalendarStore } from '../stores/calendar';
@@ -138,6 +147,10 @@ interface VisibleTagRow {
   hasChildren: boolean;
   isExpanded: boolean;
 }
+
+const emit = defineEmits<{
+  (e: 'select', tag: string): void;
+}>();
 
 const VIEW_MODE_KEY = 'chronolog_tag_view_mode';
 
@@ -169,11 +182,9 @@ function toggleExpand(fullPath: string) {
 }
 
 function selectTag(tag: string) {
-  if (notesStore.selectedTag === tag) {
-    notesStore.setSelectedTag('');
-  } else {
-    notesStore.setSelectedTag(tag);
-  }
+  const next = notesStore.selectedTag === tag ? '' : tag;
+  notesStore.setSelectedTag(next);
+  emit('select', next);
 }
 
 function isTagSelected(fullPath: string): boolean {
@@ -253,15 +264,4 @@ const visibleRows = computed<VisibleTagRow[]>(() => {
 const sortedCloudTags = computed(() => {
   return [...calendarStore.tags].sort((a, b) => b.count - a.count || a.tag.localeCompare(b.tag, 'zh-CN'));
 });
-
-const maxCloudCount = computed(() => {
-  return sortedCloudTags.value.reduce((max, t) => Math.max(max, t.count), 1);
-});
-
-function cloudSizeClass(count: number): string {
-  const ratio = count / maxCloudCount.value;
-  if (ratio >= 0.75 && count > 1) return 'text-xs font-semibold';
-  if (ratio >= 0.4 && count > 1) return 'text-xs';
-  return 'text-[11px]';
-}
 </script>

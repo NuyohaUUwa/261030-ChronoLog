@@ -37,6 +37,7 @@ type PromptPayload struct {
 
 type Client interface {
 	ProcessNote(ctx context.Context, payload *PromptPayload) (*Result, error)
+	GenerateMarkdown(ctx context.Context, systemPrompt, userPrompt string, temperature float64, maxTokens int) (string, error)
 }
 
 // MockClient 极简 Mock 模式客户端：满足用户决定的“留空待填，空标签与空提醒”策略
@@ -57,6 +58,174 @@ func (m *MockClient) ProcessNote(ctx context.Context, payload *PromptPayload) (*
 		Tags:            []string{},
 		Reminders:       []storage.Reminder{},
 	}, nil
+}
+
+func (m *MockClient) GenerateMarkdown(ctx context.Context, systemPrompt, userPrompt string, temperature float64, maxTokens int) (string, error) {
+	if ctx.Err() != nil {
+		return "", ctx.Err()
+	}
+	if strings.HasPrefix(strings.TrimSpace(userPrompt), "[fail]") ||
+		strings.HasPrefix(strings.TrimSpace(systemPrompt), "[fail]") ||
+		strings.Contains(userPrompt, "补充要求：[fail]") {
+		return "", errors.New("模拟错误: AI 生成复盘失败")
+	}
+	return buildMockReviewMarkdown(userPrompt), nil
+}
+
+func buildMockReviewMarkdown(userPrompt string) string {
+	var (
+		templateLabel = "阶段复盘"
+		dateRange     = ""
+		tagFilter     = ""
+		statsLine     = ""
+		customReq     = ""
+		completedList []string
+		pendingList   []string
+		noteBullets   []string
+	)
+
+	lines := strings.Split(strings.ReplaceAll(userPrompt, "\r\n", "\n"), "\n")
+	inNotes := false
+	currentNoteHeader := ""
+	var currentNoteLines []string
+
+	flushNote := func() {
+		if currentNoteHeader == "" && len(currentNoteLines) == 0 {
+			return
+		}
+		summary := strings.TrimSpace(strings.Join(currentNoteLines, " "))
+		summary = strings.Join(strings.Fields(summary), " ")
+		if summary != "" {
+			runes := []rune(summary)
+			if len(runes) > 90 {
+				summary = string(runes[:90]) + "…"
+			}
+			if currentNoteHeader != "" {
+				noteBullets = append(noteBullets, fmt.Sprintf("- **%s**：%s", currentNoteHeader, summary))
+			} else {
+				noteBullets = append(noteBullets, "- "+summary)
+			}
+		}
+		currentNoteHeader = ""
+		currentNoteLines = nil
+	}
+
+	for _, rawLine := range lines {
+		line := strings.TrimSpace(rawLine)
+		if strings.HasPrefix(line, "### ") {
+			flushNote()
+			inNotes = true
+			currentNoteHeader = strings.TrimSpace(strings.TrimPrefix(line, "### "))
+			continue
+		}
+		if inNotes {
+			if strings.HasPrefix(line, "（注：") {
+				flushNote()
+				inNotes = false
+				continue
+			}
+			if line != "" && !strings.HasPrefix(line, "标签：") && !strings.HasPrefix(line, "情绪：") {
+				currentNoteLines = append(currentNoteLines, strings.TrimLeft(line, "#-* "))
+			}
+			continue
+		}
+
+		switch {
+		case strings.HasPrefix(line, "复盘模板："):
+			val := strings.TrimSpace(strings.TrimPrefix(line, "复盘模板："))
+			if idx := strings.Index(val, " ("); idx != -1 {
+				val = strings.TrimSpace(val[:idx])
+			}
+			if val != "" {
+				templateLabel = val
+			}
+		case strings.HasPrefix(line, "时间范围："):
+			dateRange = strings.TrimSpace(strings.TrimPrefix(line, "时间范围："))
+		case strings.HasPrefix(line, "标签筛选："):
+			val := strings.TrimSpace(strings.TrimPrefix(line, "标签筛选："))
+			if val != "" && val != "全部标签" {
+				tagFilter = val
+			}
+		case strings.HasPrefix(line, "统计概览："):
+			statsLine = strings.TrimSpace(strings.TrimPrefix(line, "统计概览："))
+		case strings.HasPrefix(line, "补充要求："):
+			customReq = strings.TrimSpace(strings.TrimPrefix(line, "补充要求："))
+		case strings.HasPrefix(line, "- [x] "):
+			completedList = append(completedList, strings.TrimSpace(strings.TrimPrefix(line, "- [x] ")))
+		case strings.HasPrefix(line, "- [ ] "):
+			pendingList = append(pendingList, strings.TrimSpace(strings.TrimPrefix(line, "- [ ] ")))
+		}
+	}
+	flushNote()
+
+	var buf strings.Builder
+	heading := templateLabel
+	if dateRange != "" {
+		heading += " · " + dateRange
+	}
+	if tagFilter != "" {
+		heading += " · #" + tagFilter
+	}
+	buf.WriteString("# " + heading + "\n\n")
+	if statsLine != "" {
+		buf.WriteString("> " + statsLine + "\n\n")
+	}
+
+	sectionTitle := "核心进展"
+	switch templateLabel {
+	case "每日总结":
+		sectionTitle = "今日脉络"
+	case "个人复盘":
+		sectionTitle = "阶段收获与观察"
+	}
+	buf.WriteString("## " + sectionTitle + "\n")
+	if len(noteBullets) > 0 {
+		limit := len(noteBullets)
+		if limit > 8 {
+			limit = 8
+		}
+		for _, b := range noteBullets[:limit] {
+			buf.WriteString(b + "\n")
+		}
+		if len(noteBullets) > limit {
+			buf.WriteString(fmt.Sprintf("- 其余 %d 条记录已纳入本次周期回顾。\n", len(noteBullets)-limit))
+		}
+	} else {
+		fallback := strings.TrimSpace(userPrompt)
+		runes := []rune(fallback)
+		if len(runes) > 120 {
+			fallback = string(runes[:120]) + "…"
+		}
+		if fallback == "" {
+			fallback = "本期已完成阶段记录整理。"
+		}
+		buf.WriteString("- " + fallback + "\n")
+	}
+
+	buf.WriteString("\n## 待办与后续重点\n")
+	if len(completedList) > 0 {
+		buf.WriteString("**已完成**\n")
+		for _, item := range completedList {
+			buf.WriteString("- [x] " + item + "\n")
+		}
+		buf.WriteString("\n")
+	}
+	if len(pendingList) > 0 {
+		buf.WriteString("**待推进**\n")
+		for _, item := range pendingList {
+			buf.WriteString("- [ ] " + item + "\n")
+		}
+	}
+	if len(completedList) == 0 && len(pendingList) == 0 {
+		buf.WriteString("- 本周期暂无关联待办项，可结合上述记录安排下一步行动。\n")
+	}
+
+	if customReq != "" {
+		buf.WriteString("\n## 特别关注\n")
+		buf.WriteString("- 已按补充要求整理：" + customReq + "\n")
+	}
+
+	return strings.TrimSpace(buf.String())
 }
 
 // DynamicClient 支持并发安全地热切换底层的 Client 实例
@@ -80,6 +249,13 @@ func (d *DynamicClient) ProcessNote(ctx context.Context, payload *PromptPayload)
 	c := d.client
 	d.mu.RUnlock()
 	return c.ProcessNote(ctx, payload)
+}
+
+func (d *DynamicClient) GenerateMarkdown(ctx context.Context, systemPrompt, userPrompt string, temperature float64, maxTokens int) (string, error) {
+	d.mu.RLock()
+	c := d.client
+	d.mu.RUnlock()
+	return c.GenerateMarkdown(ctx, systemPrompt, userPrompt, temperature, maxTokens)
 }
 
 // RemoteClient 调用符合 OpenAI 协议的远程大模型服务
@@ -133,28 +309,18 @@ func isReasoningModel(model string) bool {
 		strings.HasPrefix(lower, "o3")
 }
 
-func (r *RemoteClient) ProcessNote(ctx context.Context, payload *PromptPayload) (*Result, error) {
+func (r *RemoteClient) completeChat(ctx context.Context, messages []ChatMessage, temperature float64, maxTokens int) (string, error) {
 	select {
 	case r.slots <- struct{}{}:
 		defer func() { <-r.slots }()
 	default:
-		return nil, errors.New("AI 服务繁忙，请稍后重试")
+		return "", errors.New("AI 服务繁忙，请稍后重试")
 	}
-	var messages []ChatMessage
-	if strings.TrimSpace(payload.SystemPrompt) != "" {
-		messages = append(messages, ChatMessage{Role: "system", Content: payload.SystemPrompt})
-	}
-	messages = append(messages, payload.FewShotMessages...)
-	messages = append(messages, ChatMessage{Role: "user", Content: payload.UserPrompt})
 
 	var tempPtr *float64
-	if !isReasoningModel(r.model) && payload.Temperature > 0 && payload.Temperature <= 2 {
-		temp := payload.Temperature
+	if !isReasoningModel(r.model) && temperature > 0 && temperature <= 2 {
+		temp := temperature
 		tempPtr = &temp
-	}
-	maxTokens := payload.MaxTokens
-	if maxTokens <= 0 {
-		maxTokens = 1500
 	}
 
 	reqBody := chatCompletionRequest{
@@ -166,7 +332,7 @@ func (r *RemoteClient) ProcessNote(ctx context.Context, payload *PromptPayload) 
 
 	data, err := json.Marshal(reqBody)
 	if err != nil {
-		return nil, fmt.Errorf("构造 AI 请求失败: %w", err)
+		return "", fmt.Errorf("构造 AI 请求失败: %w", err)
 	}
 
 	url := fmt.Sprintf("%s/chat/completions", r.baseURL)
@@ -176,14 +342,14 @@ func (r *RemoteClient) ProcessNote(ctx context.Context, payload *PromptPayload) 
 		if attempt > 1 {
 			select {
 			case <-ctx.Done():
-				return nil, ctx.Err()
+				return "", ctx.Err()
 			case <-time.After(time.Duration(attempt*500) * time.Millisecond):
 			}
 		}
 
 		req, err := http.NewRequestWithContext(ctx, http.MethodPost, url, bytes.NewReader(data))
 		if err != nil {
-			return nil, fmt.Errorf("创建 HTTP 请求失败: %w", err)
+			return "", fmt.Errorf("创建 HTTP 请求失败: %w", err)
 		}
 
 		req.Header.Set("Content-Type", "application/json")
@@ -194,7 +360,7 @@ func (r *RemoteClient) ProcessNote(ctx context.Context, payload *PromptPayload) 
 		resp, err := r.httpClient.Do(req)
 		if err != nil {
 			if ctx.Err() != nil {
-				return nil, ctx.Err()
+				return "", ctx.Err()
 			}
 			lastErr = errors.New("请求 AI 服务失败")
 			continue
@@ -208,7 +374,7 @@ func (r *RemoteClient) ProcessNote(ctx context.Context, payload *PromptPayload) 
 			continue
 		}
 		if len(bodyBytes) > 1<<20 {
-			return nil, errors.New("AI 响应超过大小限制")
+			return "", errors.New("AI 响应超过大小限制")
 		}
 
 		if resp.StatusCode == http.StatusInternalServerError || resp.StatusCode == http.StatusBadGateway || resp.StatusCode == http.StatusServiceUnavailable || resp.StatusCode == http.StatusGatewayTimeout {
@@ -219,27 +385,118 @@ func (r *RemoteClient) ProcessNote(ctx context.Context, payload *PromptPayload) 
 
 		if resp.StatusCode != http.StatusOK {
 			// 严密脱敏：绝不在错误消息中泄露上游响应原文、网络私密信息或 Token
-			return nil, fmt.Errorf("AI 服务响应异常 (HTTP %d)", resp.StatusCode)
+			return "", fmt.Errorf("AI 服务响应异常 (HTTP %d)", resp.StatusCode)
 		}
 
 		var chatResp chatCompletionResponse
 		if err := json.Unmarshal(bodyBytes, &chatResp); err != nil {
-			return nil, fmt.Errorf("解析 AI 响应 JSON 失败")
+			return "", fmt.Errorf("解析 AI 响应 JSON 失败")
 		}
 
 		if chatResp.Error != nil && chatResp.Error.Message != "" {
-			return nil, errors.New("AI 服务返回错误")
+			return "", errors.New("AI 服务返回错误")
 		}
 
 		if len(chatResp.Choices) == 0 {
-			return nil, errors.New("AI 未返回任何候选响应")
+			return "", errors.New("AI 未返回任何候选响应")
 		}
 
-		rawReply := strings.TrimSpace(chatResp.Choices[0].Message.Content)
-		return ParseAIResponse(rawReply)
+		return strings.TrimSpace(chatResp.Choices[0].Message.Content), nil
 	}
 
-	return nil, lastErr
+	return "", lastErr
+}
+
+func (r *RemoteClient) ProcessNote(ctx context.Context, payload *PromptPayload) (*Result, error) {
+	var messages []ChatMessage
+	if strings.TrimSpace(payload.SystemPrompt) != "" {
+		messages = append(messages, ChatMessage{Role: "system", Content: payload.SystemPrompt})
+	}
+	messages = append(messages, payload.FewShotMessages...)
+	messages = append(messages, ChatMessage{Role: "user", Content: payload.UserPrompt})
+
+	maxTokens := payload.MaxTokens
+	if maxTokens <= 0 {
+		maxTokens = 1500
+	}
+
+	rawReply, err := r.completeChat(ctx, messages, payload.Temperature, maxTokens)
+	if err != nil {
+		return nil, err
+	}
+	return ParseAIResponse(rawReply)
+}
+
+func (r *RemoteClient) GenerateMarkdown(ctx context.Context, systemPrompt, userPrompt string, temperature float64, maxTokens int) (string, error) {
+	var messages []ChatMessage
+	if strings.TrimSpace(systemPrompt) != "" {
+		messages = append(messages, ChatMessage{Role: "system", Content: systemPrompt})
+	}
+	messages = append(messages, ChatMessage{Role: "user", Content: userPrompt})
+
+	if maxTokens <= 0 {
+		maxTokens = 2500
+	}
+
+	rawReply, err := r.completeChat(ctx, messages, temperature, maxTokens)
+	if err != nil {
+		return "", err
+	}
+	return CleanMarkdownResponse(rawReply)
+}
+
+// CleanMarkdownResponse 剥离推理模型 <think> 标签及整段外层 markdown 代码围栏，返回干净的 Markdown
+func CleanMarkdownResponse(raw string) (string, error) {
+	cleaned := strings.ReplaceAll(strings.TrimSpace(raw), "\r\n", "\n")
+
+	for {
+		start := strings.Index(cleaned, "<think>")
+		if start == -1 {
+			if end := strings.Index(cleaned, "</think>"); end != -1 {
+				cleaned = strings.TrimSpace(cleaned[end+len("</think>"):])
+			}
+			break
+		}
+		end := strings.Index(cleaned[start:], "</think>")
+		if end == -1 {
+			cleaned = strings.TrimSpace(cleaned[:start])
+			break
+		}
+		cleaned = strings.TrimSpace(cleaned[:start] + cleaned[start+end+len("</think>"):])
+	}
+
+	cleaned = stripOuterMarkdownFence(cleaned)
+	cleaned = strings.TrimSpace(cleaned)
+
+	if cleaned == "" {
+		return "", errors.New("大模型返回空响应")
+	}
+	if len(cleaned) > 200000 {
+		return "", errors.New("AI 响应超过大小限制")
+	}
+	return cleaned, nil
+}
+
+func stripOuterMarkdownFence(text string) string {
+	for _, fence := range []string{"````", "```"} {
+		if !strings.HasPrefix(text, fence) || !strings.HasSuffix(text, fence) {
+			continue
+		}
+		firstNL := strings.Index(text, "\n")
+		if firstNL == -1 {
+			continue
+		}
+		lang := strings.ToLower(strings.TrimSpace(text[len(fence):firstNL]))
+		if lang != "" && lang != "markdown" && lang != "md" {
+			continue
+		}
+		inner := text[firstNL+1 : len(text)-len(fence)]
+		if lang == "" && strings.Contains(inner, fence) {
+			continue
+		}
+		return strings.TrimSpace(inner)
+	}
+	return text
 }
 
 type rawAIOutput struct {

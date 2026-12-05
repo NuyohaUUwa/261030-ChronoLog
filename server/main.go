@@ -54,6 +54,7 @@ func main() {
 	defer accountStore.Close()
 
 	mdStore := storage.NewMarkdownStore(cfg.Storage.DataDir)
+	reviewStore := storage.NewReviewStore(cfg.Storage.DataDir)
 	indexMgr := storage.NewIndexManager(cfg.Storage.DataDir)
 
 	// 3. 初始化提示词引擎
@@ -111,6 +112,7 @@ func main() {
 	// 初始化 API 处理器
 	authHandler := api.NewAuthHandler(cfg, accountStore, dispatcher, mdStore, indexMgr)
 	notesHandler := api.NewNotesHandler(cfg, mdStore, indexMgr, accountStore, dynamicLLMClient, promptMgr)
+	reviewsHandler := api.NewReviewsHandler(cfg, reviewStore, indexMgr, accountStore, dynamicLLMClient)
 	calendarHandler := api.NewCalendarHandler(cfg, indexMgr, accountStore)
 	promptsHandler := api.NewPromptsHandler(cfg, promptMgr, dynamicLLMClient, indexMgr)
 	systemHandler := api.NewSystemHandler(cfg, accountStore, mdStore, indexMgr, dynamicLLMClient)
@@ -173,6 +175,14 @@ func main() {
 			authRequired.POST("/notes/:id/reminders/:rem_id/complete", notesHandler.CompleteReminder)
 			authRequired.POST("/notes/:id/reminders/:rem_id/cancel", notesHandler.CancelReminder)
 			authRequired.POST("/notes/:id/reminders/:rem_id/reopen", notesHandler.ReopenReminder)
+
+			// AI 复盘与周报
+			authRequired.POST("/reviews/generate", reviewsHandler.GenerateReview)
+			authRequired.GET("/reviews", reviewsHandler.ListReviews)
+			authRequired.GET("/reviews/:id", reviewsHandler.GetReview)
+			authRequired.PUT("/reviews/:id", reviewsHandler.UpdateReview)
+			authRequired.DELETE("/reviews/:id", reviewsHandler.DeleteReview)
+			authRequired.POST("/reviews/:id/regenerate", reviewsHandler.RegenerateReview)
 
 			// 双模日历、热力图、统计洞察与标签
 			authRequired.GET("/calendar/summary", calendarHandler.GetSummary)

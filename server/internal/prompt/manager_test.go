@@ -35,3 +35,25 @@ few_shot_examples:
 		t.Fatal("wrong payload")
 	}
 }
+
+func TestDefaultPromptsExampleLoadsCleanly(t *testing.T) {
+	examplePath := filepath.Join("..", "..", "..", "config", "prompts.example.yaml")
+	pm, err := NewPromptManager(examplePath)
+	if err != nil {
+		t.Fatalf("加载 prompts.example.yaml 失败: %v", err)
+	}
+	payload, err := pm.BuildPayload("嗯明天下午三点开会", time.Date(2026, 12, 4, 10, 0, 0, 0, time.FixedZone("CST", 8*3600)), []string{"工作/会议"})
+	if err != nil {
+		t.Fatalf("渲染 prompts.example.yaml 失败: %v", err)
+	}
+	if strings.Contains(payload.SystemPrompt, "今日工作进展") || len(payload.FewShotMessages) != 6 {
+		t.Fatalf("prompts.example.yaml 内容不符合预期: fewShots=%d", len(payload.FewShotMessages))
+	}
+	for _, msg := range payload.FewShotMessages {
+		for _, banned := range []string{"今日工作进展", "全面修改并确定", "商务沟通"} {
+			if strings.Contains(msg.Content, banned) {
+				t.Fatalf("prompts.example.yaml few-shot 仍包含官腔套话 %q", banned)
+			}
+		}
+	}
+}

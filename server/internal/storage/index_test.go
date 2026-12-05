@@ -363,3 +363,137 @@ func TestUserIndex_ClientRequestIDMigrationAndLookup(t *testing.T) {
 		t.Fatalf("RebuildIndex 后 client_request_id 丢失: note=%+v err=%v", foundAfterRebuild, err)
 	}
 }
+
+func TestUserIndex_QueryNotesByDateRange(t *testing.T) {
+	mgr := NewIndexManager(t.TempDir())
+	defer mgr.Close()
+
+	loc, _ := time.LoadLocation("Asia/Shanghai")
+	idx, err := mgr.GetUserIndex("range@test.local")
+	if err != nil {
+		t.Fatalf("GetUserIndex 失败: %v", err)
+	}
+
+	seed := []*Note{
+		{
+			NoteFrontMatter: NoteFrontMatter{
+				ID:               "n_before",
+				CreatedAt:        "2026-11-27T22:00:00+08:00",
+				UpdatedAt:        "2026-11-27T22:00:00+08:00",
+				RawContent:       "范围之前",
+				ProcessingStatus: "ready",
+				Tags:             []string{"工作/后端"},
+			},
+			PolishedContent: "范围之前",
+		},
+		{
+			NoteFrontMatter: NoteFrontMatter{
+				ID:               "n_day1_late",
+				CreatedAt:        "2026-11-28T18:00:00+08:00",
+				UpdatedAt:        "2026-11-28T18:00:00+08:00",
+				RawContent:       "第一天晚",
+				ProcessingStatus: "ready",
+				Tags:             []string{"工作"},
+			},
+			PolishedContent: "第一天晚",
+		},
+		{
+			NoteFrontMatter: NoteFrontMatter{
+				ID:               "n_day1_early",
+				CreatedAt:        "2026-11-28T09:00:00+08:00",
+				UpdatedAt:        "2026-11-28T09:00:00+08:00",
+				RawContent:       "第一天早",
+				ProcessingStatus: "ready",
+				Tags:             []string{"工作/后端/复盘"},
+			},
+			PolishedContent: "第一天早",
+		},
+		{
+			NoteFrontMatter: NoteFrontMatter{
+				ID:               "n_day2_similar_tag",
+				CreatedAt:        "2026-11-29T10:00:00+08:00",
+				UpdatedAt:        "2026-11-29T10:00:00+08:00",
+				RawContent:       "非子级相似标签",
+				ProcessingStatus: "ready",
+				Tags:             []string{"工作坊", "生活/读书"},
+			},
+			PolishedContent: "非子级相似标签",
+		},
+		{
+			NoteFrontMatter: NoteFrontMatter{
+				ID:               "n_day3",
+				CreatedAt:        "2026-12-04T11:00:00+08:00",
+				UpdatedAt:        "2026-12-04T11:00:00+08:00",
+				RawContent:       "结束日当天",
+				ProcessingStatus: "ready",
+				Tags:             []string{"工作/前端"},
+			},
+			PolishedContent: "结束日当天",
+		},
+		{
+			NoteFrontMatter: NoteFrontMatter{
+				ID:               "n_after",
+				CreatedAt:        "2026-12-05T08:00:00+08:00",
+				UpdatedAt:        "2026-12-05T08:00:00+08:00",
+				RawContent:       "范围之后",
+				ProcessingStatus: "ready",
+				Tags:             []string{"工作/后端"},
+			},
+			PolishedContent: "范围之后",
+		},
+	}
+
+	for _, n := range seed {
+		if err := idx.IndexNote(n, loc); err != nil {
+			t.Fatalf("IndexNote %s 失败: %v", n.ID, err)
+		}
+	}
+
+	// 1. 全标签日期范围查询：闭区间且按 created_at ASC 正序返回
+	allInRange, err := idx.QueryNotesByDateRange("2026-11-28", "2026-12-04", "", 0)
+	if err != nil {
+		t.Fatalf("QueryNotesByDateRange 失败: %v", err)
+	}
+	wantAll := []string{"n_day1_early", "n_day1_late", "n_day2_similar_tag", "n_day3"}
+	if len(allInRange) != len(wantAll) {
+		t.Fatalf("预期命中 %d 条，实际 %d 条", len(wantAll), len(allInRange))
+	}
+	for i, w := range wantAll {
+		if allInRange[i].ID != w {
+			t.Fatalf("第 %d 条排序不符: got %s, want %s", i, allInRange[i].ID, w)
+		}
+	}
+
+	// 2. 父层级标签过滤："工作" 精确匹配 "工作" 及子标签 "工作/..."，不误匹配 "工作坊"
+	workNotes, err := idx.QueryNotesByDateRange("2026-11-28", "2026-12-04", "工作", 50)
+	if err != nil {
+		t.Fatalf("按标签过滤失败: %v", err)
+	}
+	wantWork := []string{"n_day1_early", "n_day1_late", "n_day3"}
+	if len(workNotes) != len(wantWork) {
+		t.Fatalf("预期工作标签命中 %d 条，实际 %d 条: %+v", len(wantWork), len(workNotes), workNotes)
+	}
+	for i, w := range wantWork {
+		if workNotes[i].ID != w {
+			t.Fatalf("工作标签第 %d 条不符: got %s, want %s", i, workNotes[i].ID, w)
+		}
+	}
+
+	// 3. 限制条数 limit 生效
+	limited, err := idx.QueryNotesByDateRange("2026-11-28", "2026-12-04", "工作", 2)
+	if err != nil {
+		t.Fatalf("limit 查询失败: %v", err)
+	}
+	if len(limited) != 2 || limited[0].ID != "n_day1_early" || limited[1].ID != "n_day1_late" {
+		t.Fatalf("limit 截断异常: %+v", limited)
+	}
+
+	// 4. 空范围返回非 nil 空切片
+	empty, err := idx.QueryNotesByDateRange("2025-01-01", "2025-01-02", "", 10)
+	if err != nil {
+		t.Fatalf("空范围查询失败: %v", err)
+	}
+	if empty == nil || len(empty) != 0 {
+		t.Fatalf("预期返回空切片, 实际: %#v", empty)
+	}
+}

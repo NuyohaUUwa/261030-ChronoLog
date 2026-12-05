@@ -6,6 +6,7 @@ import { registerServerChangeHandler, registerUnauthorizedHandler } from './api/
 import { useAuthStore } from './stores/auth';
 import { useCalendarStore } from './stores/calendar';
 import { useNotesStore } from './stores/notes';
+import { useReviewsStore } from './stores/reviews';
 import { useThemeStore } from './stores/theme';
 import { useUiStore } from './stores/ui';
 import './style.css';
@@ -24,6 +25,7 @@ registerUnauthorizedHandler(() => {
 registerServerChangeHandler(() => {
   useNotesStore(pinia).resetState();
   useCalendarStore(pinia).resetState();
+  useReviewsStore(pinia).resetState();
   useUiStore(pinia).resetState();
 });
 

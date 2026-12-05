@@ -77,37 +77,37 @@
       </div>
     </div>
 
-    <!-- 视觉氛围主题偏好 -->
-    <div class="cl-card rounded-2xl p-6 space-y-3">
-      <div class="flex items-center space-x-2 border-b cl-border-soft pb-3">
+    <!-- 界面主题（紧凑分段控件） -->
+    <div class="cl-card rounded-2xl px-5 py-4 flex items-center justify-between flex-wrap gap-3">
+      <div class="flex items-center gap-2">
         <Palette class="w-4 h-4 cl-accent-text" />
-        <h3 class="text-sm font-semibold cl-text">界面氛围主题</h3>
+        <h3 class="text-sm font-semibold cl-text">界面主题</h3>
       </div>
 
-      <div class="grid grid-cols-1 sm:grid-cols-3 gap-3">
+      <div
+        class="inline-flex items-center rounded-xl cl-subtle p-0.5 border cl-border-soft"
+        role="radiogroup"
+        aria-label="选择界面主题"
+      >
         <button
           v-for="opt in THEME_OPTIONS"
           :key="opt.id"
           type="button"
+          role="radio"
+          :aria-checked="themeStore.theme === opt.id"
           @click="themeStore.setTheme(opt.id)"
-          class="text-left rounded-2xl p-3.5 border transition-all"
+          :title="opt.desc"
+          class="px-3 py-1.5 rounded-lg text-xs font-medium transition-colors inline-flex items-center gap-1.5"
           :class="
             themeStore.theme === opt.id
-              ? 'cl-accent-soft border-brand-500 ring-2 ring-brand-500/20 shadow-sm'
-              : 'cl-subtle cl-border-soft hover:border-brand-400/60'
+              ? 'cl-card-solid cl-text shadow-sm'
+              : 'cl-text-muted hover:cl-text'
           "
         >
-          <div class="flex items-center justify-between">
-            <span class="text-lg">{{ opt.icon }}</span>
-            <span
-              v-if="themeStore.theme === opt.id"
-              class="text-[10px] font-semibold px-2 py-0.5 rounded-full bg-brand-600 text-white"
-            >
-              使用中
-            </span>
-          </div>
-          <div class="mt-2 text-xs font-semibold cl-text">{{ opt.label }}</div>
-          <div class="text-[11px] cl-text-muted mt-0.5">{{ opt.desc }}</div>
+          <Sun v-if="opt.id === 'aurora'" class="w-3.5 h-3.5" />
+          <Moon v-else-if="opt.id === 'midnight'" class="w-3.5 h-3.5" />
+          <BookOpen v-else class="w-3.5 h-3.5" />
+          <span>{{ opt.label }}</span>
         </button>
       </div>
     </div>
@@ -304,7 +304,7 @@
       <div class="flex items-center justify-between flex-wrap gap-2 border-b cl-border-soft pb-3">
         <div class="flex items-center space-x-2">
           <Smartphone class="w-4 h-4 cl-accent-text" />
-          <h3 class="text-sm font-semibold cl-text">📱 设备环境与服务端连接</h3>
+          <h3 class="text-sm font-semibold cl-text">设备环境与服务端连接</h3>
         </div>
         <span class="px-2.5 py-0.5 rounded-full text-[11px] font-medium cl-subtle cl-text-secondary border cl-border-soft">
           {{ runtimeEnvLabel }}
@@ -526,7 +526,19 @@
 
 <script setup lang="ts">
 import { computed, ref, onMounted } from 'vue';
-import { User, Bell, Sparkles, Palette, Smartphone, Activity, Database, RefreshCw } from 'lucide-vue-next';
+import {
+  Activity,
+  Bell,
+  BookOpen,
+  Database,
+  Moon,
+  Palette,
+  RefreshCw,
+  Smartphone,
+  Sparkles,
+  Sun,
+  User,
+} from 'lucide-vue-next';
 import { useAuthStore } from '../stores/auth';
 import { useNotesStore } from '../stores/notes';
 import { THEME_OPTIONS, useThemeStore } from '../stores/theme';

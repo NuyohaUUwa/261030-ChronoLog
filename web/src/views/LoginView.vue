@@ -1,36 +1,27 @@
 <template>
-  <div class="min-h-screen flex items-center justify-center p-4 safe-area-top safe-area-bottom relative">
-    <!-- 右上角主题快速预览切换 -->
-    <div
-      class="fixed right-4 flex items-center rounded-xl cl-card p-1 shadow-sm"
+  <div class="min-h-screen flex items-center justify-center px-4 pt-16 pb-6 safe-area-top safe-area-bottom relative">
+    <!-- 右上角单图标主题循环切换 -->
+    <button
+      type="button"
+      @click="themeStore.cycleTheme()"
+      class="fixed right-4 w-9 h-9 rounded-xl cl-card flex items-center justify-center cl-text-secondary hover:cl-text transition-colors"
       style="top: calc(1rem + env(safe-area-inset-top, 0px))"
+      :title="`当前主题：${themeStore.currentOption.label}（点击切换）`"
+      :aria-label="`切换主题，当前：${themeStore.currentOption.label}`"
     >
-      <button
-        v-for="opt in THEME_OPTIONS"
-        :key="opt.id"
-        type="button"
-        @click="themeStore.setTheme(opt.id)"
-        :title="opt.label"
-        class="px-2.5 py-1 rounded-lg text-xs font-medium transition-all flex items-center space-x-1"
-        :class="
-          themeStore.theme === opt.id
-            ? 'bg-brand-600 text-white shadow-sm'
-            : 'cl-text-muted hover:cl-text'
-        "
-      >
-        <span>{{ opt.icon }}</span>
-        <span class="hidden sm:inline">{{ opt.shortLabel }}</span>
-      </button>
-    </div>
+      <Sun v-if="themeStore.theme === 'aurora'" class="w-4 h-4" />
+      <Moon v-else-if="themeStore.theme === 'midnight'" class="w-4 h-4" />
+      <BookOpen v-else class="w-4 h-4" />
+    </button>
 
-    <div class="w-full max-w-md cl-card rounded-3xl p-8 space-y-6">
+    <div class="w-full max-w-md cl-card rounded-2xl p-7 sm:p-8 space-y-6">
       <!-- 品牌标识 -->
       <div class="text-center space-y-2">
-        <div class="w-12 h-12 mx-auto rounded-2xl bg-gradient-to-tr from-brand-600 to-emerald-400 flex items-center justify-center text-white shadow-lg shadow-brand-500/25">
-          <Clock class="w-7 h-7" />
+        <div class="w-11 h-11 mx-auto rounded-xl bg-brand-600 flex items-center justify-center text-white">
+          <Clock class="w-6 h-6" />
         </div>
-        <h1 class="text-2xl font-bold tracking-tight cl-text">ChronoLog 时光足迹</h1>
-        <p class="text-xs cl-text-muted">个人智能知识库、每日足迹与双模日历系统</p>
+        <h1 class="text-xl font-bold tracking-tight cl-text">ChronoLog</h1>
+        <p class="text-xs cl-text-muted">极简记录、AI 复盘与双模日历</p>
       </div>
 
       <!-- 切换登录 / 注册 -->
@@ -168,9 +159,9 @@
 <script setup lang="ts">
 import { ref } from 'vue';
 import { useRouter, useRoute } from 'vue-router';
-import { Clock, Mail, Lock, AlertCircle, ArrowRight, ShieldCheck } from 'lucide-vue-next';
+import { Clock, Mail, Lock, AlertCircle, ArrowRight, ShieldCheck, Sun, Moon, BookOpen } from 'lucide-vue-next';
 import { useAuthStore } from '../stores/auth';
-import { THEME_OPTIONS, useThemeStore } from '../stores/theme';
+import { useThemeStore } from '../stores/theme';
 import {
   getApiErrorMessage,
   isNativePlatform,

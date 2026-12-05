@@ -1,7 +1,6 @@
 import type {
   CalendarReminderDate,
   HeatmapSummary,
-  InsightsSummary,
   Note,
   TagCount,
 } from '../api/client';
@@ -38,7 +37,6 @@ export interface OfflineCacheSnapshot {
   tags?: TagCount[];
   calendarSummary?: OfflineCalendarSummaryCache;
   heatmap?: HeatmapSummary | null;
-  insights?: InsightsSummary | null;
 }
 
 export interface OutboxDraft {
@@ -53,7 +51,7 @@ export interface ComposerDraft {
   rawContent: string;
   mood: string;
   isCapsule: boolean;
-  capsulePreset: 3 | 7 | 30 | 'custom';
+  capsulePreset: 3 | 7 | 30 | 365 | 'custom';
   customUnlockInput: string;
   unlockAt: string;
   updatedAt: string;
@@ -231,6 +229,7 @@ function parseComposerDraft(parsed: unknown): ComposerDraft | null {
     candidate.capsulePreset === 3 ||
     candidate.capsulePreset === 7 ||
     candidate.capsulePreset === 30 ||
+    candidate.capsulePreset === 365 ||
     candidate.capsulePreset === 'custom'
       ? candidate.capsulePreset
       : 7;

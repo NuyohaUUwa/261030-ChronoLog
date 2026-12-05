@@ -84,7 +84,7 @@ function resetClientStoresOnServerChange(nextBaseUrl: string, prevBaseUrl: strin
     | { _s?: Map<string, { resetState?: () => void }> }
     | undefined;
   if (active?._s) {
-    for (const storeId of ['notes', 'calendar', 'ui']) {
+    for (const storeId of ['notes', 'calendar', 'reviews', 'ui']) {
       active._s.get(storeId)?.resetState?.();
     }
   }
@@ -217,38 +217,40 @@ export interface HeatmapSummary {
   longest_streak: number;
 }
 
-export interface SerendipityResponse {
-  note: Note | null;
-  days_ago: number;
-  prompt_hint: string;
-}
+export type ReviewTemplateId = 'weekly_report' | 'daily_summary' | 'personal_review';
 
-export interface InsightBadge {
+export interface ReviewItem {
   id: string;
-  name: string;
-  description: string;
-  icon: string;
-  unlocked: boolean;
-  progress: number;
-  target: number;
+  title: string;
+  template: ReviewTemplateId;
+  start_date: string;
+  end_date: string;
+  tag?: string;
+  custom_prompt?: string;
+  note_count: number;
+  todo_completed_count: number;
+  todo_pending_count: number;
+  created_at: string;
+  updated_at: string;
+  content: string;
 }
 
-export interface InsightsSummary {
-  total_notes: number;
-  total_words: number;
-  active_days: number;
-  current_streak: number;
-  longest_streak: number;
-  reminders_total: number;
-  reminders_completed: number;
-  completion_rate: number;
-  time_capsule_total: number;
-  time_capsule_locked: number;
-  time_capsule_unlocked: number;
-  mood_distribution: Record<string, number>;
-  peak_hour: number;
-  persona_title: string;
-  badges: InsightBadge[];
+export interface GenerateReviewPayload {
+  template: ReviewTemplateId;
+  start_date: string;
+  end_date: string;
+  tag?: string;
+  custom_prompt?: string;
+}
+
+export interface UpdateReviewPayload {
+  title?: string;
+  content?: string;
+}
+
+export interface RegenerateReviewPayload {
+  template?: ReviewTemplateId;
+  custom_prompt?: string;
 }
 
 export type NotifyChannelMode = 'inherit' | 'custom';
@@ -469,9 +471,6 @@ export default {
   getNote(id: string) {
     return apiClient.get<Note>(`/notes/${id}`);
   },
-  getSerendipity() {
-    return apiClient.get<SerendipityResponse>('/notes/serendipity');
-  },
   updateNote(id: string, data: UpdateNotePayload) {
     return apiClient.put<Note>(`/notes/${id}`, data);
   },
@@ -491,7 +490,7 @@ export default {
     return apiClient.post<{ message: string; note_id: string; rem_id: string; updated_at: string; reminders: Reminder[] }>(`/notes/${noteId}/reminders/${remId}/reopen`);
   },
 
-  // 日历、热力图、洞察与标签
+  // 日历、热力图与标签
   getCalendarSummary(year?: number, month?: number) {
     return apiClient.get<CalendarSummary>('/calendar/summary', { params: { year, month } });
   },
@@ -500,11 +499,28 @@ export default {
       params: year ? { year } : undefined,
     });
   },
-  getInsights() {
-    return apiClient.get<InsightsSummary>('/stats/insights');
-  },
   getTags() {
     return apiClient.get<{ tags: TagCount[] }>('/tags');
+  },
+
+  // AI 复盘与工作周报
+  listReviews() {
+    return apiClient.get<{ reviews: ReviewItem[]; total: number }>('/reviews');
+  },
+  getReview(id: string) {
+    return apiClient.get<ReviewItem>(`/reviews/${id}`);
+  },
+  generateReview(data: GenerateReviewPayload) {
+    return apiClient.post<ReviewItem>('/reviews/generate', data, { timeout: 90000 });
+  },
+  updateReview(id: string, data: UpdateReviewPayload) {
+    return apiClient.put<ReviewItem>(`/reviews/${id}`, data);
+  },
+  deleteReview(id: string) {
+    return apiClient.delete<{ status: string; id: string }>(`/reviews/${id}`);
+  },
+  regenerateReview(id: string, data?: RegenerateReviewPayload) {
+    return apiClient.post<ReviewItem>(`/reviews/${id}/regenerate`, data || {}, { timeout: 90000 });
   },
 
   // 提示词（管理员）

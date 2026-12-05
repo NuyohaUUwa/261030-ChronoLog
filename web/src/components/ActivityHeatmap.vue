@@ -4,12 +4,12 @@
     <div class="flex items-center justify-between gap-2 flex-wrap">
       <div class="flex items-center space-x-2">
         <Flame class="w-4 h-4 cl-accent-text shrink-0" />
-        <h3 class="text-sm font-semibold cl-text">时光记事热力图</h3>
+        <h3 class="text-sm font-semibold cl-text">记录热力图</h3>
         <span
           v-if="heatmap && heatmap.current_streak > 0"
-          class="px-2 py-0.5 rounded-full text-[11px] font-semibold bg-amber-500/15 text-amber-600 dark:text-amber-300 border border-amber-500/30"
+          class="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[11px] font-medium bg-amber-500/12 text-amber-700 dark:text-amber-300 border border-amber-500/25 tabular-nums"
         >
-          🔥 连击 {{ heatmap.current_streak }} 天
+          连续 {{ heatmap.current_streak }} 天
         </span>
       </div>
 
@@ -182,6 +182,7 @@
 
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue';
+import { useRouter } from 'vue-router';
 import { Flame, ChevronLeft, ChevronRight, ChevronDown } from 'lucide-vue-next';
 import { HeatmapDay } from '../api/client';
 import { useCalendarStore } from '../stores/calendar';
@@ -190,10 +191,12 @@ import { useNotesStore } from '../stores/notes';
 const props = withDefaults(
   defineProps<{
     compact?: boolean;
+    navigateToCalendar?: boolean;
   }>(),
-  { compact: false }
+  { compact: false, navigateToCalendar: false }
 );
 
+const router = useRouter();
 const calendarStore = useCalendarStore();
 const notesStore = useNotesStore();
 
@@ -283,6 +286,11 @@ const monthLabels = computed<Record<number, string>>(() => {
 });
 
 function selectDay(dateStr: string) {
+  if (props.navigateToCalendar) {
+    notesStore.setSelectedDate(dateStr);
+    void router.push('/calendar');
+    return;
+  }
   if (notesStore.selectedDate === dateStr) {
     notesStore.setSelectedDate('');
   } else {

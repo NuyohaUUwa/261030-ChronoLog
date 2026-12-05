@@ -57,37 +57,3 @@ export function getMoodMeta(moodId?: string): MoodMeta | null {
     barColor: '#64748b',
   };
 }
-
-export interface MagicTemplate {
-  id: string;
-  icon: string;
-  label: string;
-  content: string;
-}
-
-export const MAGIC_TEMPLATES: MagicTemplate[] = [
-  {
-    id: 'spark',
-    icon: '💡',
-    label: '闪念灵感',
-    content: '【灵感闪念】\n- 核心想法：\n- 触发场景：\n- 下一步验证：',
-  },
-  {
-    id: 'three',
-    icon: '📋',
-    label: '今日三件事',
-    content: '【今日核心三件事】\n1. \n2. \n3. \n\n今日重点提醒：',
-  },
-  {
-    id: 'reading',
-    icon: '📖',
-    label: '读书摘录',
-    content: '【读书/文章摘录】《》\n> 原文金句：\n\n个人思考与启发：',
-  },
-  {
-    id: 'review',
-    icon: '🌙',
-    label: '睡前复盘',
-    content: '【今日微复盘】\n- 今日高光时刻：\n- 待改进之处：\n- 明日小目标：',
-  },
-];

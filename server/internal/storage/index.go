@@ -372,6 +372,79 @@ func (u *UserIndex) QueryNotes(filter NoteFilter) ([]*Note, int, error) {
 	return notes, total, rows.Err()
 }
 
+// QueryNotesByDateRange 按日期范围（含起止日）与可选标签查询笔记，按创建时间正序返回以供复盘综合
+func (u *UserIndex) QueryNotesByDateRange(startDate, endDate, tag string, limit int) ([]Note, error) {
+	u.mu.RLock()
+	defer u.mu.RUnlock()
+
+	if limit <= 0 {
+		limit = 200
+	}
+
+	var conditions []string
+	var args []interface{}
+
+	if s := strings.TrimSpace(startDate); s != "" {
+		conditions = append(conditions, "date_str >= ?")
+		args = append(args, s)
+	}
+	if e := strings.TrimSpace(endDate); e != "" {
+		conditions = append(conditions, "date_str <= ?")
+		args = append(args, e)
+	}
+
+	whereClause := ""
+	if len(conditions) > 0 {
+		whereClause = " WHERE " + strings.Join(conditions, " AND ")
+	}
+
+	trimmedTag := strings.TrimSpace(tag)
+	var query string
+	if trimmedTag == "" {
+		query = fmt.Sprintf("SELECT id, created_at, updated_at, processing_status, failure_reason, raw_content, polished_content, tags_json, reminders_json, unlock_at, mood, client_request_id FROM notes_meta%s ORDER BY created_at ASC, id ASC LIMIT ?", whereClause)
+		args = append(args, limit)
+	} else {
+		query = fmt.Sprintf("SELECT id, created_at, updated_at, processing_status, failure_reason, raw_content, polished_content, tags_json, reminders_json, unlock_at, mood, client_request_id FROM notes_meta%s ORDER BY created_at ASC, id ASC", whereClause)
+	}
+
+	rows, err := u.db.Query(query, args...)
+	if err != nil {
+		return nil, fmt.Errorf("按日期范围查询笔记失败: %w", err)
+	}
+	defer rows.Close()
+
+	notes := make([]Note, 0)
+	for rows.Next() {
+		n, err := scanNoteMetaRow(rows)
+		if err != nil {
+			return nil, err
+		}
+		if trimmedTag != "" && !noteMatchesTagFilter(n.Tags, trimmedTag) {
+			continue
+		}
+		notes = append(notes, *n)
+		if len(notes) >= limit {
+			break
+		}
+	}
+
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return notes, nil
+}
+
+func noteMatchesTagFilter(tags []string, filter string) bool {
+	prefix := filter + "/"
+	for _, t := range tags {
+		trimmed := strings.TrimSpace(t)
+		if trimmed == filter || strings.HasPrefix(trimmed, prefix) {
+			return true
+		}
+	}
+	return false
+}
+
 // FindNoteByClientRequestID 按客户端幂等请求 ID 查找当前用户已有笔记
 func (u *UserIndex) FindNoteByClientRequestID(clientReqID string) (*Note, error) {
 	u.mu.RLock()
