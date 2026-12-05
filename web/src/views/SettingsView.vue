@@ -1,61 +1,77 @@
 <template>
-  <div class="max-w-3xl mx-auto px-4 py-5 md:py-6 space-y-5">
+  <div class="max-w-3xl mx-auto px-3 sm:px-6 pt-4 sm:pt-6 pb-8 space-y-5">
     <PageHeader
       title="偏好与设置"
-      subtitle="主题外观、AI 配额、通知渠道与系统管理"
-    />
+      :subtitle="authStore.isAdmin ? '通知渠道、配额与系统管理' : 'AI 配额与通知偏好'"
+    >
+      <template #meta>
+        <span class="px-2.5 py-0.5 rounded-pill text-xs font-mono cl-subtle cl-text-secondary cl-tabular">
+          {{ appVersion }}
+        </span>
+      </template>
+    </PageHeader>
 
-    <!-- 账号基本信息 + 今日 AI 润色配额 -->
+    <!-- 1. 账号信息与今日 AI 配额（去除嵌套圆角盒，集成克制退出操作） -->
     <section aria-label="账号信息与 AI 配额" class="cl-card rounded-outer p-5 sm:p-6 space-y-5">
       <div class="flex items-center justify-between flex-wrap gap-3">
         <div class="flex items-center gap-3 min-w-0">
-          <div class="w-11 h-11 rounded-inner cl-accent-soft flex items-center justify-center shrink-0">
-            <User class="w-5 h-5" aria-hidden="true" />
+          <div class="w-10 h-10 rounded-inner cl-accent-soft flex items-center justify-center shrink-0">
+            <User class="w-4 h-4" aria-hidden="true" />
           </div>
           <div class="min-w-0">
-            <h2 class="text-sm font-semibold cl-text truncate">{{ authStore.email }}</h2>
+            <div class="flex items-center flex-wrap gap-2">
+              <h2 class="text-sm font-semibold cl-text truncate">{{ authStore.email }}</h2>
+              <span
+                class="px-2 py-0.5 rounded-pill text-[11px] font-medium"
+                :class="
+                  authStore.aiMode === 'remote'
+                    ? 'cl-alert-success'
+                    : 'cl-subtle cl-text-muted'
+                "
+              >
+                {{ authStore.aiMode === 'remote' ? 'AI Remote' : 'AI Mock' }}
+              </span>
+            </div>
             <p class="text-xs cl-text-muted mt-0.5">
-              角色权限：{{ authStore.isAdmin ? '系统管理员（具备配额与提示词管理权限）' : '普通用户' }}
+              {{ authStore.isAdmin ? '系统管理员（具备配额与提示词管理权限）' : '个人账号' }}
             </p>
           </div>
         </div>
 
-        <span
-          class="px-2.5 py-1 rounded-pill text-xs font-medium border shrink-0"
-          :class="
-            authStore.aiMode === 'remote'
-              ? 'cl-alert-success'
-              : 'cl-subtle cl-text-muted cl-border-soft'
-          "
+        <button
+          type="button"
+          @click="handleLogoutConfirm"
+          class="cl-btn-secondary cl-touch-target sm:min-h-0 sm:h-8 px-3 rounded-control text-xs font-medium inline-flex items-center gap-1.5 hover:text-[var(--cl-danger-text)] hover:border-[var(--cl-danger-border)] shrink-0"
         >
-          {{ authStore.aiMode === 'remote' ? 'AI 服务：Remote' : 'AI 服务：Mock' }}
-        </span>
+          <LogOut class="w-3.5 h-3.5" aria-hidden="true" />
+          <span>退出登录</span>
+        </button>
       </div>
 
-      <!-- 今日 AI 润色配额可视化进度条 -->
-      <div class="rounded-inner p-4 cl-subtle border cl-border-soft space-y-2.5">
+      <!-- 今日 AI 润色配额 -->
+      <div class="pt-4 border-t cl-border-soft space-y-2.5">
         <div class="flex items-center justify-between flex-wrap gap-2 text-xs">
-          <span class="font-semibold cl-text flex items-center gap-1.5">
+          <span class="font-medium cl-text flex items-center gap-1.5">
             <Sparkles class="w-3.5 h-3.5 cl-accent-text" aria-hidden="true" />
             <span>今日 AI 润色配额</span>
           </span>
 
           <span v-if="authStore.dailyAiQuota < 0" class="font-semibold cl-accent-text cl-tabular">
-            无限配额（今日已用 {{ authStore.aiCallsToday }} 次）
+            不限次数（今日已用 {{ authStore.aiCallsToday }} 次）
           </span>
           <span
             v-else-if="authStore.dailyAiQuota === 0"
-            class="font-semibold"
+            class="font-medium"
             :style="{ color: 'var(--cl-warning-text)' }"
           >
-            已禁用自动 AI（仅保存原稿）
+            已关闭自动 AI（仅保存原稿）
           </span>
           <span v-else class="font-semibold cl-text cl-tabular">
-            {{ authStore.aiCallsToday }} / {{ authStore.dailyAiQuota }} 次 ({{ quotaPercent }}%)
+            {{ authStore.aiCallsToday }} / {{ authStore.dailyAiQuota }} 次（{{ quotaPercent }}%）
           </span>
         </div>
 
-        <div class="w-full h-2.5 rounded-pill cl-card-solid border cl-border-soft overflow-hidden">
+        <div class="w-full h-2 rounded-pill cl-subtle overflow-hidden">
           <div
             v-if="authStore.dailyAiQuota < 0"
             class="h-full w-full rounded-pill transition-all duration-200"
@@ -73,7 +89,7 @@
           ></div>
         </div>
 
-        <p class="text-[11px] cl-text-muted leading-relaxed">
+        <p class="text-xs cl-text-muted leading-relaxed">
           <template v-if="authStore.dailyAiQuota < 0">
             当前账号享有无限制每日 AI 结构化润色与标签/待办抽取额度。
           </template>
@@ -81,64 +97,29 @@
             管理员已关闭当前账号的自动 AI 调用，您的随手记原稿仍会安全无损落盘。
           </template>
           <template v-else>
-            配额将于每日 <span class="cl-tabular">{{ timezone }}</span> 零点自动重置；额度用尽后依然支持原稿落盘与手动编辑。
+            配额将于每日 <span class="cl-tabular">{{ timezone }}</span> 零点重置；额度用尽后依然支持原稿落盘与手动编辑。
           </template>
         </p>
       </div>
     </section>
 
-    <!-- 界面主题（紧凑分段控件） -->
-    <section aria-label="界面主题外观" class="cl-card rounded-outer px-5 py-4 flex items-center justify-between flex-wrap gap-3">
-      <div class="flex items-center gap-2">
-        <Palette class="w-4 h-4 cl-accent-text shrink-0" aria-hidden="true" />
-        <h2 class="text-sm font-semibold cl-text">界面主题</h2>
-      </div>
-
-      <div
-        class="inline-flex items-center flex-wrap rounded-inner cl-subtle p-1 border cl-border-soft gap-1"
-        role="radiogroup"
-        aria-label="选择界面主题"
-      >
-        <button
-          v-for="opt in THEME_OPTIONS"
-          :key="opt.id"
-          type="button"
-          role="radio"
-          :aria-checked="themeStore.theme === opt.id"
-          @click="themeStore.setTheme(opt.id)"
-          :title="opt.desc"
-          class="cl-touch-target sm:min-h-[32px] px-3 py-1.5 rounded-control text-xs font-medium transition-colors inline-flex items-center gap-1.5"
-          :class="
-            themeStore.theme === opt.id
-              ? 'cl-card-solid cl-text shadow-sm'
-              : 'cl-text-muted hover:cl-text'
-          "
-        >
-          <Sun v-if="opt.id === 'aurora'" class="w-3.5 h-3.5" aria-hidden="true" />
-          <Moon v-else-if="opt.id === 'midnight'" class="w-3.5 h-3.5" aria-hidden="true" />
-          <BookOpen v-else class="w-3.5 h-3.5" aria-hidden="true" />
-          <span>{{ opt.label }}</span>
-        </button>
-      </div>
-    </section>
-
-    <!-- 多渠道通知与个人时区设置 -->
+    <!-- 3. 通知渠道与个人时区设置 -->
     <section aria-label="多渠道通知与个人时区设置" class="cl-card rounded-outer p-5 sm:p-6 space-y-4">
-      <div class="flex items-center justify-between flex-wrap gap-2 border-b cl-border-soft pb-3">
+      <div class="flex items-center justify-between flex-wrap gap-2 pb-3 border-b cl-border-soft">
         <div class="flex items-center gap-2">
           <Bell class="w-4 h-4 cl-accent-text shrink-0" aria-hidden="true" />
-          <h2 class="text-sm font-semibold cl-text">多渠道通知与个人时区设置</h2>
+          <h2 class="text-sm font-semibold cl-text">通知提醒与时区</h2>
         </div>
-        <span class="text-[11px] cl-text-muted">
-          运行模式：{{ authStore.notificationsMode === 'mock' ? '模拟模式 (Mock)' : '真实推送 (Remote)' }}
+        <span class="text-xs cl-text-muted">
+          {{ authStore.notificationsMode === 'mock' ? '模拟通知模式 (Mock)' : '远程推送模式 (Remote)' }}
         </span>
       </div>
 
       <p class="text-xs cl-text-muted leading-relaxed">
         {{
           authStore.notificationsMode === 'mock'
-            ? '当前服务端处于模拟通知模式，测试推送将安全记录日志而不会向真实设备投递消息。'
-            : '当前服务端处于远程推送模式，待办到期或测试推送将直达您选择的通知渠道；支持深链跳转定位笔记。'
+            ? '当前服务端处于模拟通知模式，测试推送仅记录日志，不会向真实设备发送通知。'
+            : '待办到期或测试推送将投递至所选渠道，并支持深链直达定位对应笔记。'
         }}
       </p>
 
@@ -146,13 +127,13 @@
       <div class="space-y-2.5">
         <div class="flex items-center justify-between flex-wrap gap-2">
           <span id="notify-channel-label" class="block text-xs font-medium cl-text-secondary">
-            选择通知渠道
+            推送渠道
           </span>
           <span class="text-[11px] cl-text-muted">
             {{
               channelSelection === 'inherit'
-                ? `策略：跟随服务端默认 (${defaultChannelLabel})`
-                : `策略：独立指定 (${effectiveChannelLabel})`
+                ? `跟随服务端默认（${defaultChannelLabel}）`
+                : `独立指定（${effectiveChannelLabel}）`
             }}
           </span>
         </div>
@@ -167,7 +148,7 @@
             :class="
               channelSelection === 'inherit'
                 ? 'cl-accent-soft border-[color:var(--cl-accent)]'
-                : 'cl-subtle cl-border-soft hover:cl-border-strong'
+                : 'cl-subtle border-transparent hover:cl-border'
             "
           >
             <div class="flex items-start gap-2.5 min-w-0">
@@ -178,23 +159,18 @@
               />
               <div class="min-w-0">
                 <div class="text-xs font-semibold cl-text">
-                  跟随服务端默认（当前: {{ defaultChannelLabel }}）
+                  跟随服务端默认（{{ defaultChannelLabel }}）
                 </div>
                 <div class="text-[11px] cl-text-muted mt-0.5">
-                  随服务端全局配置自动决定默认推送渠道，不锁定单一渠道
+                  随服务端全局配置自动决定默认渠道
                 </div>
               </div>
             </div>
-            <span
+            <Check
               v-if="channelSelection === 'inherit'"
-              class="shrink-0 text-[10px] font-semibold px-2 py-0.5 rounded-pill"
-              :style="{
-                backgroundColor: 'var(--cl-accent-solid)',
-                color: 'var(--cl-accent-on-solid)',
-              }"
-            >
-              使用中
-            </span>
+              class="w-4 h-4 cl-accent-text shrink-0"
+              aria-hidden="true"
+            />
           </button>
 
           <div class="grid grid-cols-2 sm:grid-cols-4 gap-2">
@@ -205,11 +181,11 @@
               role="radio"
               :aria-checked="channelSelection === ch.id"
               @click="channelSelection = ch.id"
-              class="cl-touch-target px-3 py-2.5 rounded-inner text-left border transition-colors"
+              class="cl-touch-target px-3 py-2.5 rounded-inner text-left border transition-colors min-w-0"
               :class="
                 channelSelection === ch.id
                   ? 'cl-accent-soft border-[color:var(--cl-accent)]'
-                  : 'cl-subtle cl-border-soft hover:cl-border-strong'
+                  : 'cl-subtle border-transparent hover:cl-border'
               "
             >
               <div class="text-xs font-semibold cl-text flex items-center gap-1.5">
@@ -219,18 +195,18 @@
                   :class="channelSelection === ch.id ? 'cl-accent-text' : 'cl-text-muted'"
                   aria-hidden="true"
                 />
-                <span>{{ ch.label }}</span>
+                <span class="truncate">{{ ch.label }}</span>
               </div>
-              <div class="text-[11px] cl-text-muted mt-0.5">{{ ch.sub }}</div>
+              <div class="text-[11px] cl-text-muted mt-0.5 leading-snug break-words">{{ ch.sub }}</div>
             </button>
           </div>
         </div>
       </div>
 
       <!-- 动态渠道参数输入 -->
-      <div class="space-y-3">
+      <div class="space-y-3.5 pt-1">
         <div v-if="effectiveChannel === 'bark'">
-          <label for="settings-bark-key" class="block text-xs font-medium cl-text-secondary mb-1">
+          <label for="settings-bark-key" class="block text-xs font-medium cl-text-secondary mb-1.5">
             Bark Device Key / 推送标识
           </label>
           <input
@@ -238,13 +214,13 @@
             v-model="ntfyTopic"
             type="text"
             placeholder="请输入 Bark App 中的 Device Key"
-            class="w-full px-3.5 py-2.5 cl-input rounded-control text-sm outline-none font-mono"
+            class="w-full h-11 sm:h-10 px-3.5 cl-input rounded-control text-sm outline-none font-mono"
           />
           <p class="text-[11px] cl-text-muted mt-1">支持 iOS Bark 推送，点击通知可直接唤醒应用定位对应笔记</p>
         </div>
 
         <div v-else-if="effectiveChannel === 'ntfy'">
-          <label for="settings-ntfy-topic" class="block text-xs font-medium cl-text-secondary mb-1">
+          <label for="settings-ntfy-topic" class="block text-xs font-medium cl-text-secondary mb-1.5">
             Ntfy 订阅频道 Topic
           </label>
           <input
@@ -252,13 +228,13 @@
             v-model="ntfyTopic"
             type="text"
             placeholder="例如 topic_chronolog_xxx"
-            class="w-full px-3.5 py-2.5 cl-input rounded-control text-sm outline-none font-mono"
+            class="w-full h-11 sm:h-10 px-3.5 cl-input rounded-control text-sm outline-none font-mono"
           />
           <p class="text-[11px] cl-text-muted mt-1">请在手机或桌面端 Ntfy 客户端订阅此 Topic 名称</p>
         </div>
 
         <div v-else-if="effectiveChannel === 'webhook'">
-          <label for="settings-webhook-url" class="block text-xs font-medium cl-text-secondary mb-1">
+          <label for="settings-webhook-url" class="block text-xs font-medium cl-text-secondary mb-1.5">
             通用 Webhook URL
           </label>
           <input
@@ -266,7 +242,7 @@
             v-model="webhookUrl"
             type="url"
             placeholder="https://open.feishu.cn/open-apis/bot/v2/hook/..."
-            class="w-full px-3.5 py-2.5 cl-input rounded-control text-sm outline-none font-mono"
+            class="w-full h-11 sm:h-10 px-3.5 cl-input rounded-control text-sm outline-none font-mono"
           />
           <p class="text-[11px] cl-text-muted mt-1">
             必须为合法的 http:// 或 https:// 地址，兼容飞书、钉钉、企业微信或自建服务
@@ -274,7 +250,7 @@
         </div>
 
         <div v-else-if="effectiveChannel === 'email'">
-          <label for="settings-notify-email" class="block text-xs font-medium cl-text-secondary mb-1">
+          <label for="settings-notify-email" class="block text-xs font-medium cl-text-secondary mb-1.5">
             收件邮箱地址
           </label>
           <input
@@ -282,25 +258,24 @@
             v-model="notifyEmail"
             type="email"
             :placeholder="`留空则默认发送至登录邮箱 (${authStore.email})`"
-            class="w-full px-3.5 py-2.5 cl-input rounded-control text-sm outline-none font-mono"
+            class="w-full h-11 sm:h-10 px-3.5 cl-input rounded-control text-sm outline-none font-mono"
           />
           <p class="text-[11px] cl-text-muted mt-1">需服务端已配置 SMTP 发信参数</p>
         </div>
 
         <!-- 个人时区选择 -->
         <div>
-          <label for="settings-timezone" class="block text-xs font-medium cl-text-secondary mb-1">
+          <label for="settings-timezone" class="block text-xs font-medium cl-text-secondary mb-1.5">
             个人所在时区（影响日历归档、提醒时间与配额重置）
           </label>
-          <select
+          <SelectMenu
             id="settings-timezone"
             v-model="timezone"
-            class="w-full px-3.5 py-2.5 cl-input rounded-control text-sm outline-none"
-          >
-            <option v-for="tz in timezoneOptions" :key="tz.value" :value="tz.value">
-              {{ tz.label }}
-            </option>
-          </select>
+            :options="timezoneOptions"
+            aria-label="个人所在时区"
+            size="md"
+            :full-width="true"
+          />
         </div>
       </div>
 
@@ -308,7 +283,7 @@
       <div
         v-if="settingsFeedback"
         role="status"
-        class="px-3.5 py-2.5 rounded-inner text-xs border"
+        class="px-3.5 py-2.5 rounded-control text-xs border"
         :class="settingsFeedback.type === 'ok' ? 'cl-alert-success' : 'cl-alert-danger'"
       >
         {{ settingsFeedback.text }}
@@ -317,18 +292,18 @@
       <div
         v-if="testNotifyFeedback"
         role="status"
-        class="px-3.5 py-2.5 rounded-inner text-xs border"
+        class="px-3.5 py-2.5 rounded-control text-xs border"
         :class="testNotifyFeedback.type === 'ok' ? 'cl-alert-info' : 'cl-alert-danger'"
       >
         {{ testNotifyFeedback.text }}
       </div>
 
-      <div class="flex items-center justify-between flex-wrap gap-2 pt-2 border-t cl-border-soft">
+      <div class="flex items-center justify-between flex-wrap gap-2 pt-3 border-t cl-border-soft">
         <button
           type="button"
           @click="sendTestNotification"
           :disabled="testingNotify"
-          class="cl-btn-secondary cl-touch-target px-4 py-2 rounded-control text-xs font-medium inline-flex items-center justify-center gap-1.5"
+          class="cl-btn-secondary cl-touch-target sm:min-h-0 sm:h-9 px-3.5 rounded-control text-xs font-medium inline-flex items-center justify-center gap-1.5"
         >
           <Loader2 v-if="testingNotify" class="w-3.5 h-3.5 animate-spin" aria-hidden="true" />
           <Bell v-else class="w-3.5 h-3.5" aria-hidden="true" />
@@ -339,7 +314,7 @@
           type="button"
           @click="saveSettings"
           :disabled="savingSettings"
-          class="cl-btn-primary cl-touch-target px-5 py-2 rounded-control text-xs font-semibold inline-flex items-center justify-center gap-1.5"
+          class="cl-btn-primary cl-touch-target sm:min-h-0 sm:h-9 px-5 rounded-control text-xs font-medium inline-flex items-center justify-center gap-1.5"
         >
           <Loader2 v-if="savingSettings" class="w-3.5 h-3.5 animate-spin" aria-hidden="true" />
           <span>{{ savingSettings ? '正在保存...' : '保存更改' }}</span>
@@ -347,14 +322,18 @@
       </div>
     </section>
 
-    <!-- 设备连接诊断与原生调试工具（原生端或开发测试可见） -->
-    <section v-if="showNativeTools" aria-label="设备环境与服务端连接" class="cl-card rounded-outer p-5 sm:p-6 space-y-4">
-      <div class="flex items-center justify-between flex-wrap gap-2 border-b cl-border-soft pb-3">
+    <!-- 4. 原生设备连接与诊断（仅在真实 Android 原生容器内展示，绝不向普通 Web 用户暴露开发调试控件） -->
+    <section
+      v-if="showNativeTools"
+      aria-label="设备环境与服务端连接"
+      class="cl-card rounded-outer p-5 sm:p-6 space-y-4"
+    >
+      <div class="flex items-center justify-between flex-wrap gap-2 pb-3 border-b cl-border-soft">
         <div class="flex items-center gap-2">
           <Smartphone class="w-4 h-4 cl-accent-text shrink-0" aria-hidden="true" />
           <h2 class="text-sm font-semibold cl-text">设备环境与服务端连接</h2>
         </div>
-        <span class="px-2.5 py-0.5 rounded-pill text-[11px] font-medium cl-subtle cl-text-secondary border cl-border-soft">
+        <span class="px-2.5 py-0.5 rounded-pill text-[11px] font-medium cl-subtle cl-text-secondary">
           {{ runtimeEnvLabel }}
         </span>
       </div>
@@ -371,7 +350,7 @@
             v-if="nativeApp"
             type="button"
             @click="toggleServerEditor"
-            class="cl-btn-ghost cl-touch-target px-2.5 py-1 rounded-control shrink-0 cl-accent-text font-medium"
+            class="cl-btn-ghost cl-touch-target md:min-h-0 px-2.5 py-1 rounded-control shrink-0 cl-accent-text font-medium"
           >
             {{ showServerEditor ? '收起地址修改' : '修改服务端地址' }}
           </button>
@@ -387,8 +366,7 @@
         </div>
       </div>
 
-      <!-- 原生端行内可展开服务端地址编辑器 -->
-      <div v-if="nativeApp && showServerEditor" class="space-y-2 p-3.5 rounded-inner cl-subtle border cl-border-soft">
+      <div v-if="nativeApp && showServerEditor" class="space-y-2 p-3.5 rounded-inner cl-subtle">
         <label for="settings-server-url" class="block text-xs font-medium cl-text-secondary">
           服务端接口地址
         </label>
@@ -397,20 +375,20 @@
           v-model="serverUrlInput"
           type="url"
           placeholder="例如 https://chronolog.uufang.space"
-          class="w-full px-3 py-2 cl-input rounded-control text-xs outline-none font-mono"
+          class="w-full h-10 px-3 cl-input rounded-control text-xs outline-none font-mono"
         />
         <div class="flex items-center gap-2 flex-wrap">
           <button
             type="button"
             @click="saveServerUrl"
-            class="cl-btn-primary cl-touch-target flex-1 py-2 px-3 rounded-control text-xs font-medium"
+            class="cl-btn-primary cl-touch-target md:min-h-0 flex-1 py-2 px-3 rounded-control text-xs font-medium"
           >
             保存地址
           </button>
           <button
             type="button"
             @click="resetServerUrl"
-            class="cl-btn-secondary cl-touch-target px-3 py-2 rounded-control text-xs font-medium"
+            class="cl-btn-secondary cl-touch-target md:min-h-0 px-3 py-2 rounded-control text-xs font-medium"
           >
             恢复默认
           </button>
@@ -424,13 +402,12 @@
         </p>
       </div>
 
-      <!-- 服务端连通性检测 -->
       <div class="space-y-2.5">
         <button
           type="button"
           @click="checkServerHealth"
           :disabled="checkingHealth"
-          class="cl-btn-secondary cl-touch-target px-4 py-2 rounded-control text-xs font-medium inline-flex items-center gap-1.5"
+          class="cl-btn-secondary cl-touch-target sm:min-h-0 sm:h-9 px-3.5 rounded-control text-xs font-medium inline-flex items-center gap-1.5"
         >
           <Activity class="w-3.5 h-3.5 cl-accent-text" aria-hidden="true" />
           <span>{{ checkingHealth ? '正在检测连通性...' : '检测服务端连通性' }}</span>
@@ -438,47 +415,46 @@
 
         <div
           v-if="healthResult"
-          class="cl-alert-success px-3.5 py-2.5 rounded-inner text-xs border space-y-1"
+          class="cl-alert-success px-3.5 py-2.5 rounded-control text-xs border space-y-1"
         >
           <div class="font-medium cl-tabular">
             连通正常 · 状态: {{ healthResult.status }} · 延迟: {{ healthResult.latencyMs }} ms
           </div>
           <div class="text-[11px] opacity-90 font-mono break-all">
-            服务端时间: {{ healthResult.time || '-' }} · AI: {{ healthResult.aiMode || '-' }} · 通知: {{ healthResult.notificationsMode || '-' }}
+            <template v-if="healthResult.version">服务端: {{ formatVersionTag(healthResult.version) }} · </template>时间: {{ healthResult.time || '-' }} · AI: {{ healthResult.aiMode || '-' }} · 通知: {{ healthResult.notificationsMode || '-' }}
           </div>
         </div>
 
         <div
           v-if="healthError"
           role="alert"
-          class="cl-alert-danger px-3.5 py-2.5 rounded-inner text-xs border"
+          class="cl-alert-danger px-3.5 py-2.5 rounded-control text-xs border"
         >
           {{ healthError }}
         </div>
       </div>
 
-      <!-- 开发者原生通知与深链诊断（默认折叠） -->
-      <details class="rounded-inner cl-subtle border cl-border-soft p-3.5">
-        <summary class="text-xs font-semibold cl-text-secondary cursor-pointer select-none py-1">
+      <details class="rounded-inner cl-subtle p-3.5">
+        <summary class="text-xs font-medium cl-text-secondary cursor-pointer select-none py-0.5">
           原生通知与深链诊断
         </summary>
         <div class="mt-3 space-y-3">
           <div>
             <label for="deeplink-target-input" class="block text-xs font-medium cl-text-secondary mb-1">
-              指定深链定位笔记 ID（留空则自动匹配当前最新第一条笔记）
+              指定深链定位笔记 ID（留空则自动匹配最新一条）
             </label>
             <input
               id="deeplink-target-input"
               v-model="deepLinkTargetInput"
               type="text"
-              placeholder="留空自动获取第一条笔记 ID，或手动粘贴 note_id"
-              class="w-full px-3.5 py-2 cl-input rounded-control text-xs outline-none font-mono"
+              placeholder="留空自动获取第一条笔记 ID，或粘贴 note_id"
+              class="w-full h-9 px-3 cl-input rounded-control text-xs outline-none font-mono"
             />
           </div>
 
           <div
             v-if="nativeTestFeedback"
-            class="px-3.5 py-2.5 rounded-inner text-xs border"
+            class="px-3.5 py-2.5 rounded-control text-xs border"
             :class="nativeTestFeedback.type === 'ok' ? 'cl-alert-success' : 'cl-alert-warning'"
           >
             {{ nativeTestFeedback.text }}
@@ -489,26 +465,26 @@
               type="button"
               @click="triggerNativeNotificationTest"
               :disabled="triggeringNativeTest"
-              class="cl-btn-primary cl-touch-target px-4 py-2 rounded-control text-xs font-semibold inline-flex items-center gap-1.5"
+              class="cl-btn-primary cl-touch-target md:min-h-0 px-3.5 py-2 rounded-control text-xs font-medium inline-flex items-center gap-1.5"
             >
               <Smartphone class="w-3.5 h-3.5" aria-hidden="true" />
-              <span>{{ triggeringNativeTest ? '处理中...' : '测试原生通知栏推送与深链定位' }}</span>
+              <span>{{ triggeringNativeTest ? '处理中...' : '测试原生通知推送' }}</span>
             </button>
 
             <button
               type="button"
               @click="triggerDirectDeepLinkTest"
-              class="cl-btn-secondary cl-touch-target px-3.5 py-2 rounded-control text-xs font-medium inline-flex items-center gap-1.5"
+              class="cl-btn-secondary cl-touch-target md:min-h-0 px-3.5 py-2 rounded-control text-xs font-medium inline-flex items-center gap-1.5"
             >
               <Link2 class="w-3.5 h-3.5" aria-hidden="true" />
-              <span>立即模拟深链跳转定位</span>
+              <span>模拟深链跳转</span>
             </button>
 
             <button
               v-if="nativeBridgeAvailable && !nativeNotifGranted"
               type="button"
               @click="requestPermissionNow"
-              class="cl-btn-secondary cl-touch-target px-3.5 py-2 rounded-control text-xs font-medium inline-flex items-center gap-1.5"
+              class="cl-btn-secondary cl-touch-target md:min-h-0 px-3.5 py-2 rounded-control text-xs font-medium inline-flex items-center gap-1.5"
             >
               <ShieldCheck class="w-3.5 h-3.5" aria-hidden="true" />
               <span>申请通知权限</span>
@@ -518,7 +494,7 @@
       </details>
     </section>
 
-    <!-- 管理员专属面板：系统维护 + 多账号与配额管理 + 提示词工程 -->
+    <!-- 5. 管理员专属面板：系统维护 + 多账号与配额管理 + 提示词工程 -->
     <template v-if="authStore.isAdmin">
       <section aria-label="系统维护：索引重建" class="cl-card rounded-outer p-5 sm:p-6 space-y-3">
         <div class="flex items-center justify-between flex-wrap gap-3">
@@ -535,7 +511,7 @@
             type="button"
             @click="handleRebuildIndex"
             :disabled="rebuildingIndex"
-            class="cl-btn-primary cl-touch-target px-4 py-2 rounded-control text-xs font-semibold inline-flex items-center justify-center gap-1.5 shrink-0"
+            class="cl-btn-primary cl-touch-target sm:min-h-0 sm:h-9 px-4 rounded-control text-xs font-medium inline-flex items-center justify-center gap-1.5 shrink-0"
           >
             <RefreshCw
               class="w-3.5 h-3.5"
@@ -549,7 +525,7 @@
         <div
           v-if="rebuildFeedback"
           role="status"
-          class="px-3.5 py-2.5 rounded-inner text-xs border cl-tabular"
+          class="px-3.5 py-2.5 rounded-control text-xs border cl-tabular"
           :class="rebuildFeedback.type === 'ok' ? 'cl-alert-success' : 'cl-alert-danger'"
         >
           {{ rebuildFeedback.text }}
@@ -560,17 +536,20 @@
       <PromptTester />
     </template>
 
-    <!-- 退出登录 -->
-    <div class="pt-1 flex justify-end">
-      <button
-        type="button"
-        @click="handleLogoutConfirm"
-        class="cl-btn-danger cl-touch-target px-5 py-2 rounded-control text-sm font-medium inline-flex items-center justify-center gap-1.5"
-      >
-        <LogOut class="w-4 h-4" aria-hidden="true" />
-        <span>退出登录</span>
-      </button>
-    </div>
+    <!-- 关于与版本信息（Web 与 Android 统一展示） -->
+    <footer
+      aria-label="应用版本信息"
+      class="pt-2 pb-1 flex flex-wrap items-center justify-between gap-2 text-xs cl-text-muted cl-tabular"
+    >
+      <div class="flex items-center flex-wrap gap-2">
+        <span class="font-medium cl-text-secondary">ChronoLog</span>
+        <span class="font-mono px-2 py-0.5 rounded-pill cl-subtle cl-text-secondary">{{ appVersion }}</span>
+        <span>· {{ clientPlatformLabel }}</span>
+      </div>
+      <div v-if="serverVersionLabel" class="font-mono text-[11px]">
+        服务端 {{ serverVersionLabel }}
+      </div>
+    </footer>
   </div>
 </template>
 
@@ -579,26 +558,22 @@ import { computed, ref, onMounted } from 'vue';
 import {
   Activity,
   Bell,
-  BookOpen,
+  Check,
   Database,
   Globe,
   Link2,
   Loader2,
   LogOut,
   Mail,
-  Moon,
-  Palette,
   Radio,
   RefreshCw,
   ShieldCheck,
   Smartphone,
   Sparkles,
-  Sun,
   User,
 } from 'lucide-vue-next';
 import { useAuthStore } from '../stores/auth';
 import { useNotesStore } from '../stores/notes';
-import { THEME_OPTIONS, useThemeStore } from '../stores/theme';
 import { useUiStore } from '../stores/ui';
 import api, {
   getAndroidBuildEnv,
@@ -614,7 +589,9 @@ import {
   requestNativeNotificationPermission,
   showNativeNotification,
 } from '../utils/nativeBridge';
+import { formatVersionTag, resolveClientAppVersion } from '../utils/version';
 import PageHeader from '../components/ui/PageHeader.vue';
+import SelectMenu from '../components/ui/SelectMenu.vue';
 import PromptTester from '../components/PromptTester.vue';
 import AdminUsersPanel from '../components/AdminUsersPanel.vue';
 
@@ -627,10 +604,10 @@ const CHANNEL_OPTIONS: Array<{
   label: string;
   sub: string;
 }> = [
-  { id: 'bark', icon: Smartphone, label: 'Bark', sub: 'iOS 极速推送' },
-  { id: 'ntfy', icon: Radio, label: 'Ntfy', sub: '多端订阅主题' },
-  { id: 'webhook', icon: Link2, label: 'Webhook', sub: '飞书/钉钉/自定义' },
-  { id: 'email', icon: Mail, label: 'Email', sub: 'SMTP 邮件提醒' },
+  { id: 'bark', icon: Smartphone, label: 'Bark', sub: 'iOS 推送' },
+  { id: 'ntfy', icon: Radio, label: 'Ntfy', sub: '多端订阅' },
+  { id: 'webhook', icon: Link2, label: 'Webhook', sub: '飞书 / 钉钉' },
+  { id: 'email', icon: Mail, label: 'Email', sub: 'SMTP 邮件' },
 ];
 
 const COMMON_TIMEZONES = [
@@ -649,7 +626,6 @@ const COMMON_TIMEZONES = [
 
 const authStore = useAuthStore();
 const notesStore = useNotesStore();
-const themeStore = useThemeStore();
 const uiStore = useUiStore();
 
 const channelSelection = ref<ChannelSelection>(
@@ -685,13 +661,15 @@ const nativeApp = isNativePlatform();
 const nativeBridgeAvailable = ref(hasNativeBridge());
 const nativeNotifGranted = ref(hasNativeNotificationPermission());
 const currentApiBaseUrl = ref(resolveApiBaseUrl());
-const appVersion = computed(() => getNativeAppVersion() || 'Web');
+const appVersion = computed(() => resolveClientAppVersion(getNativeAppVersion()));
+const serverVersionLabel = ref('');
 const showServerEditor = ref(false);
 const serverUrlInput = ref(currentApiBaseUrl.value);
 const serverUrlFeedback = ref<{ type: 'ok' | 'err'; text: string } | null>(null);
 const checkingHealth = ref(false);
 const healthResult = ref<{
   status: string;
+  version?: string;
   latencyMs: number;
   time: string;
   aiMode: string;
@@ -705,14 +683,21 @@ const triggeringNativeTest = ref(false);
 const nativeTestFeedback = ref<{ type: 'ok' | 'warn'; text: string } | null>(null);
 
 const showNativeTools = computed(() => {
-  return nativeApp || nativeBridgeAvailable.value || import.meta.env.DEV;
+  return nativeApp || nativeBridgeAvailable.value;
 });
 
 const runtimeEnvLabel = computed(() => {
   const env = getAndroidBuildEnv();
   if (env === 'release') return 'Android Release';
   if (env === 'debug') return 'Android Debug';
-  return 'Web 开发测试';
+  return 'Native';
+});
+
+const clientPlatformLabel = computed(() => {
+  if (nativeApp || nativeBridgeAvailable.value) {
+    return runtimeEnvLabel.value;
+  }
+  return 'Web';
 });
 
 const timezoneOptions = computed(() => {
@@ -753,6 +738,17 @@ onMounted(async () => {
   webhookUrl.value = authStore.webhookUrl;
   notifyEmail.value = authStore.notifyEmail;
   timezone.value = authStore.timezone || 'Asia/Shanghai';
+
+  void api
+    .checkHealth()
+    .then((res) => {
+      if (res.data?.version) {
+        serverVersionLabel.value = formatVersionTag(res.data.version);
+      }
+    })
+    .catch(() => {
+      // ignore non-blocking health version probe
+    });
 });
 
 async function resolveTestNoteTarget(): Promise<{ noteId: string; preview: string }> {
@@ -811,7 +807,7 @@ async function triggerNativeNotificationTest() {
     if (!res.supported) {
       nativeTestFeedback.value = {
         type: 'warn',
-        text: `当前为非 Android 原生容器，未注入 ChronoLogNative 桥接；可点击「立即模拟深链跳转定位」验证笔记 ${noteId} 的页面定位。`,
+        text: `当前为非 Android 原生容器，未注入 ChronoLogNative 桥接；可点击「模拟深链跳转」验证笔记 ${noteId} 的页面定位。`,
       };
       return;
     }
@@ -883,11 +879,15 @@ async function checkServerHealth() {
     const latencyMs = Math.max(1, Math.round(performance.now() - t0));
     healthResult.value = {
       status: res.data.status || 'ok',
+      version: res.data.version || '',
       latencyMs,
       time: res.data.time || '',
       aiMode: res.data.ai_mode || '',
       notificationsMode: res.data.notifications_mode || '',
     };
+    if (res.data.version) {
+      serverVersionLabel.value = formatVersionTag(res.data.version);
+    }
   } catch (err: unknown) {
     healthError.value = getApiErrorMessage(err, '服务端连通性检测失败，请检查地址或网络');
   } finally {

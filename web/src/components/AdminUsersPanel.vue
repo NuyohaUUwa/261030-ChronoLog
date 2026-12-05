@@ -89,11 +89,11 @@
       @action="userSearch = ''"
     />
 
-    <div v-else class="space-y-3">
+    <div v-else class="divide-y cl-border-soft -mx-5 sm:-mx-6">
       <div
         v-for="(u, idx) in visibleUsers"
         :key="u.email"
-        class="rounded-inner p-4 cl-subtle border cl-border-soft space-y-3"
+        class="px-5 sm:px-6 py-4 space-y-3"
       >
         <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
           <div class="space-y-1 min-w-0">

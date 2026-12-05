@@ -23,6 +23,7 @@ import (
 	"chronolog/server/internal/prompt"
 	"chronolog/server/internal/scheduler"
 	"chronolog/server/internal/storage"
+	"chronolog/server/internal/version"
 )
 
 func main() {
@@ -33,7 +34,7 @@ func main() {
 	}
 
 	log.Printf("==================================================")
-	log.Printf("  ChronoLog 服务端启动中")
+	log.Printf("  ChronoLog 服务端启动中 (v%s)", version.Version)
 	log.Printf("  监听地址: %s", cfg.Server.Address)
 	log.Printf("  数据目录: %s", cfg.Storage.DataDir)
 	log.Printf("  系统时区: %s", cfg.App.Timezone)
@@ -132,6 +133,7 @@ func main() {
 		apiV1.GET("/health", func(c *gin.Context) {
 			c.JSON(http.StatusOK, gin.H{
 				"status":             "ok",
+				"version":            version.Version,
 				"time":               time.Now().In(cfg.Location).Format(time.RFC3339),
 				"ai_mode":            cfg.AI.Mode,
 				"notifications_mode": cfg.Notifications.Mode,
@@ -187,6 +189,9 @@ func main() {
 			// 双模日历、热力图、统计洞察与标签
 			authRequired.GET("/calendar/summary", calendarHandler.GetSummary)
 			authRequired.GET("/calendar/heatmap", calendarHandler.GetHeatmap)
+			authRequired.GET("/calendar/overview", calendarHandler.GetOverview)
+			authRequired.GET("/calendar/analytics", calendarHandler.GetAnalytics)
+			authRequired.GET("/calendar/events", calendarHandler.GetEvents)
 			authRequired.GET("/stats/insights", calendarHandler.GetInsights)
 			authRequired.GET("/tags", calendarHandler.GetTags)
 

@@ -8,6 +8,7 @@ export interface ChronoLogNativeBridge {
   consumePendingDeepLinkNoteId?: () => string;
   getAppVersion?: () => string;
   sharePngDataUrl?: (dataUrl: string, fileName: string) => boolean;
+  shareMarkdownFile?: (content: string, fileName: string) => boolean;
 }
 
 declare global {
@@ -22,9 +23,9 @@ export interface StatusBarThemeSpec {
 }
 
 export const THEME_STATUS_BAR_MAP: Record<ThemeMode, StatusBarThemeSpec> = {
-  aurora: { isDark: false, colorHex: '#f6f8f7' },
-  midnight: { isDark: true, colorHex: '#0b101b' },
-  parchment: { isDark: false, colorHex: '#f5efe2' },
+  aurora: { isDark: false, colorHex: '#f6f7f9' },
+  midnight: { isDark: true, colorHex: '#0b0d11' },
+  parchment: { isDark: false, colorHex: '#f5f0e6' },
 };
 
 export function hasNativeBridge(): boolean {
@@ -119,6 +120,22 @@ export function shareNativePng(
     return { supported: true, shared };
   } catch (err) {
     console.warn('调用原生分享卡片失败:', err);
+    return { supported: true, shared: false };
+  }
+}
+
+export function shareNativeMarkdown(
+  content: string,
+  fileName: string
+): { supported: boolean; shared: boolean } {
+  if (typeof window === 'undefined' || typeof window.ChronoLogNative?.shareMarkdownFile !== 'function') {
+    return { supported: false, shared: false };
+  }
+  try {
+    const shared = Boolean(window.ChronoLogNative.shareMarkdownFile(content, fileName));
+    return { supported: true, shared };
+  } catch (err) {
+    console.warn('调用原生 Markdown 导出失败:', err);
     return { supported: true, shared: false };
   }
 }

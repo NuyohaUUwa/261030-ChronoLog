@@ -3,42 +3,41 @@
     v-if="calendarStore.loading && !hasLoadedOnce"
     variant="loading"
     skeleton-kind="calendar"
-    title="正在加载双模月历..."
+    title="正在加载月历..."
   />
 
-  <div v-else class="cl-card rounded-outer p-4 transition-colors">
+  <section v-else aria-label="双模月历" class="cl-card rounded-outer p-3.5 transition-colors">
     <!-- 日历头部 -->
-    <div class="flex items-center justify-between gap-2 mb-3.5">
-      <div class="flex items-center gap-2 min-w-0">
-        <CalendarIcon class="w-4 h-4 cl-accent-text shrink-0" aria-hidden="true" />
-        <h3 class="text-sm font-semibold cl-text cl-tabular truncate">
+    <div class="flex items-center justify-between gap-1.5 mb-2.5 px-0.5">
+      <div class="flex items-center gap-1.5 min-w-0">
+        <h2 class="text-[13px] font-semibold cl-text cl-tabular tracking-[-0.01em] truncate">
           {{ calendarStore.year }} 年 {{ calendarStore.month }} 月
-        </h3>
+        </h2>
         <Loader2
           v-if="calendarStore.loading"
-          class="w-3.5 h-3.5 animate-spin cl-text-muted shrink-0"
+          class="w-3 h-3 animate-spin cl-text-muted shrink-0"
           aria-label="正在刷新月历数据"
         />
       </div>
 
-      <div class="flex items-center gap-1 shrink-0">
+      <div class="flex items-center gap-0.5 shrink-0">
         <button
           type="button"
           @click="prevMonth"
           :disabled="calendarStore.loading"
-          class="cl-btn-ghost cl-touch-target md:w-8 md:h-8 rounded-control flex items-center justify-center cl-text-muted hover:cl-text transition-colors"
+          class="cl-btn-ghost cl-touch-target md:w-7 md:h-7 rounded-control flex items-center justify-center cl-text-muted hover:cl-text transition-colors"
           title="上个月"
           aria-label="上个月"
         >
-          <ChevronLeft class="w-4 h-4" aria-hidden="true" />
+          <ChevronLeft class="w-3.5 h-3.5" aria-hidden="true" />
         </button>
         <button
           type="button"
           @click="resetToday"
           :disabled="calendarStore.loading"
-          class="cl-btn-secondary cl-touch-target md:h-8 px-2.5 rounded-control text-xs font-medium transition-colors"
-          title="回到今天"
-          aria-label="回到今天"
+          class="cl-btn-ghost cl-touch-target md:h-7 px-2 rounded-control text-[11px] font-medium cl-text-secondary hover:cl-text transition-colors"
+          title="定位今天"
+          aria-label="定位今天"
         >
           今天
         </button>
@@ -46,17 +45,25 @@
           type="button"
           @click="nextMonth"
           :disabled="calendarStore.loading"
-          class="cl-btn-ghost cl-touch-target md:w-8 md:h-8 rounded-control flex items-center justify-center cl-text-muted hover:cl-text transition-colors"
+          class="cl-btn-ghost cl-touch-target md:w-7 md:h-7 rounded-control flex items-center justify-center cl-text-muted hover:cl-text transition-colors"
           title="下个月"
           aria-label="下个月"
         >
-          <ChevronRight class="w-4 h-4" aria-hidden="true" />
+          <ChevronRight class="w-3.5 h-3.5" aria-hidden="true" />
         </button>
+        <router-link
+          to="/calendar/full"
+          class="cl-btn-ghost cl-touch-target md:w-7 md:h-7 rounded-control flex items-center justify-center cl-text-muted hover:cl-accent-text transition-colors"
+          title="打开全屏大日历"
+          aria-label="打开全屏大日历"
+        >
+          <Maximize2 class="w-3.5 h-3.5" aria-hidden="true" />
+        </router-link>
       </div>
     </div>
 
     <!-- 星期表头 -->
-    <div class="grid grid-cols-7 gap-1 text-center text-[11px] font-medium cl-text-muted mb-1.5">
+    <div class="grid grid-cols-7 gap-0.5 text-center text-[11px] font-medium cl-text-muted mb-1 select-none">
       <span>日</span>
       <span>一</span>
       <span>二</span>
@@ -66,8 +73,8 @@
       <span>六</span>
     </div>
 
-    <!-- 日期网格（移动端 >=44px 行高，360px 零溢出） -->
-    <div class="grid grid-cols-7 gap-1">
+    <!-- 日期网格（移动端 >=44px 触控高度，桌面端紧凑精炼） -->
+    <div class="grid grid-cols-7 gap-0.5">
       <button
         v-for="(day, idx) in daysInMonth"
         :key="idx"
@@ -78,77 +85,86 @@
         :aria-label="day.dateStr ? `${day.dateStr}${day.hasNote ? ' 有记录' : ''}${day.hasReminder ? ' 有待办' : ''}` : undefined"
         :aria-pressed="day.dateStr ? notesStore.selectedDate === day.dateStr : undefined"
         @click="day.dateStr && selectDate(day.dateStr)"
-        class="relative w-full min-h-[44px] sm:aspect-square flex flex-col items-center justify-center rounded-inner text-xs cl-tabular transition-colors select-none"
+        class="relative w-full min-h-[44px] md:min-h-0 md:h-8 flex flex-col items-center justify-center rounded-control text-xs cl-tabular transition-colors select-none"
         :class="[
           !day.dateStr ? 'opacity-0 cursor-default pointer-events-none' : 'cursor-pointer',
           day.dateStr && notesStore.selectedDate === day.dateStr
-            ? 'cl-btn-primary font-semibold shadow-sm'
+            ? 'cl-btn-primary font-semibold'
             : day.isToday
-              ? 'font-bold cl-accent-soft cl-accent-text ring-1 ring-[color:var(--cl-accent)]'
-              : 'cl-text-secondary hover:cl-subtle',
+              ? 'font-semibold cl-accent-soft cl-accent-text'
+              : 'cl-text-secondary hover:cl-subtle hover:cl-text',
         ]"
       >
-        <span>{{ day.dayNum }}</span>
+        <span class="leading-none">{{ day.dayNum }}</span>
 
-        <!-- 标记指示器 -->
-        <div class="flex items-center gap-0.5 mt-0.5 h-1.5">
+        <!-- 标记指示点 -->
+        <span class="flex items-center gap-0.5 mt-1 h-1" aria-hidden="true">
           <span
             v-if="day.hasNote"
-            class="w-1.5 h-1.5 rounded-full"
+            class="w-1 h-1 rounded-full"
             :style="{
               backgroundColor:
                 notesStore.selectedDate === day.dateStr
                   ? 'var(--cl-accent-on-solid)'
                   : 'var(--cl-accent)',
             }"
-            title="当日有记录"
           ></span>
           <span
             v-if="day.hasReminder"
-            class="w-1.5 h-1.5 rounded-full"
+            class="w-1 h-1 rounded-full"
             :style="{
               backgroundColor:
                 notesStore.selectedDate === day.dateStr
                   ? '#fde68a'
                   : 'var(--cl-warning-text)',
             }"
-            title="当日有待办提醒"
           ></span>
-        </div>
+        </span>
       </button>
     </div>
 
-    <!-- 图例与清除 -->
-    <div class="mt-4 pt-3 border-t cl-border-soft flex items-center justify-between flex-wrap gap-2 text-[11px] cl-text-muted">
+    <!-- 底部静谧图例与单点清除 -->
+    <div class="mt-2.5 pt-2.5 border-t cl-border-soft flex items-center justify-between gap-2 text-[11px] cl-text-muted">
       <div class="flex items-center gap-3">
-        <div class="flex items-center gap-1.5">
-          <span class="w-2 h-2 rounded-full" :style="{ backgroundColor: 'var(--cl-accent)' }"></span>
-          <span>打卡足迹</span>
-        </div>
-        <div class="flex items-center gap-1.5">
-          <span class="w-2 h-2 rounded-full" :style="{ backgroundColor: 'var(--cl-warning-text)' }"></span>
-          <span>备忘提醒</span>
-        </div>
+        <span class="inline-flex items-center gap-1.5">
+          <span class="w-1.5 h-1.5 rounded-full" :style="{ backgroundColor: 'var(--cl-accent)' }"></span>
+          <span>已记录</span>
+        </span>
+        <span class="inline-flex items-center gap-1.5">
+          <span class="w-1.5 h-1.5 rounded-full" :style="{ backgroundColor: 'var(--cl-warning-text)' }"></span>
+          <span>有待办</span>
+        </span>
       </div>
       <button
         v-if="notesStore.selectedDate"
         type="button"
         @click="clearDateWithUndo"
-        class="cl-btn-ghost cl-touch-target px-2 py-1 rounded-control cl-accent-text hover:underline font-medium"
+        class="cl-btn-ghost cl-touch-target md:min-h-0 px-1.5 py-0.5 rounded-control cl-accent-text hover:underline font-medium"
       >
-        清除过滤
+        清除日期
       </button>
+      <router-link
+        v-else
+        to="/calendar/full"
+        class="cl-accent-text hover:underline font-medium inline-flex items-center gap-0.5"
+      >
+        <span>大日历</span>
+      </router-link>
     </div>
-  </div>
+  </section>
 </template>
 
 <script setup lang="ts">
 import { computed, onMounted, ref, watch } from 'vue';
-import { Calendar as CalendarIcon, ChevronLeft, ChevronRight, Loader2 } from 'lucide-vue-next';
+import { ChevronLeft, ChevronRight, Loader2, Maximize2 } from 'lucide-vue-next';
 import { useCalendarStore } from '../stores/calendar';
 import { useNotesStore } from '../stores/notes';
 import { useUiStore } from '../stores/ui';
 import StatePanel from './ui/StatePanel.vue';
+
+const emit = defineEmits<{
+  (e: 'select-date', date: string): void;
+}>();
 
 const calendarStore = useCalendarStore();
 const notesStore = useNotesStore();
@@ -196,6 +212,7 @@ function resetToday() {
   void calendarStore.fetchSummary(now.getFullYear(), now.getMonth() + 1);
   const todayStr = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
   notesStore.setSelectedDate(todayStr);
+  emit('select-date', todayStr);
 }
 
 function selectDate(dateStr: string) {
@@ -203,6 +220,7 @@ function selectDate(dateStr: string) {
     clearDateWithUndo();
   } else {
     notesStore.setSelectedDate(dateStr);
+    emit('select-date', dateStr);
   }
 }
 

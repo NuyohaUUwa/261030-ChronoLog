@@ -24,6 +24,7 @@ import (
 	"chronolog/server/internal/prompt"
 	"chronolog/server/internal/scheduler"
 	"chronolog/server/internal/storage"
+	"chronolog/server/internal/version"
 )
 
 type testServerEnv struct {
@@ -115,7 +116,7 @@ constraints: ""
 	apiV1 := r.Group("/api/v1")
 	{
 		apiV1.GET("/health", func(c *gin.Context) {
-			c.JSON(http.StatusOK, gin.H{"status": "ok"})
+			c.JSON(http.StatusOK, gin.H{"status": "ok", "version": version.Version})
 		})
 		apiV1.POST("/auth/register", authHandler.Register)
 		apiV1.POST("/auth/login", authHandler.Login)
@@ -150,6 +151,9 @@ constraints: ""
 			authRequired.POST("/notes/:id/reminders/:rem_id/reopen", notesHandler.ReopenReminder)
 			authRequired.GET("/calendar/summary", calendarHandler.GetSummary)
 			authRequired.GET("/calendar/heatmap", calendarHandler.GetHeatmap)
+			authRequired.GET("/calendar/overview", calendarHandler.GetOverview)
+			authRequired.GET("/calendar/analytics", calendarHandler.GetAnalytics)
+			authRequired.GET("/calendar/events", calendarHandler.GetEvents)
 			authRequired.GET("/stats/insights", calendarHandler.GetInsights)
 			authRequired.GET("/tags", calendarHandler.GetTags)
 
@@ -1886,5 +1890,312 @@ func TestAPI_UpdateNoteReminders(t *testing.T) {
 	_ = json.Unmarshal(w.Body.Bytes(), &afterClear)
 	if len(afterClear.Reminders) != 0 {
 		t.Fatalf("清空提醒后期望长度为 0，实际: %+v", afterClear.Reminders)
+	}
+}
+
+func TestAPI_CalendarOverviewAndAnalytics(t *testing.T) {
+	env := setupTestServerFull(t, nil, nil)
+	defer env.cleanup()
+	r := env.router
+
+	// 1. 未认证请求拦截
+	for _, ep := range []string{"/api/v1/calendar/overview", "/api/v1/calendar/analytics"} {
+		w := httptest.NewRecorder()
+		req, _ := http.NewRequest(http.MethodGet, ep, nil)
+		r.ServeHTTP(w, req)
+		if w.Code != http.StatusUnauthorized {
+			t.Fatalf("未认证访问 %s 期望 401，实际 %d", ep, w.Code)
+		}
+	}
+
+	// 注册用户
+	regBody, _ := json.Marshal(map[string]string{
+		"email":    "cal_stats@test.local",
+		"password": "password123",
+	})
+	w := httptest.NewRecorder()
+	req, _ := http.NewRequest(http.MethodPost, "/api/v1/auth/register", bytes.NewReader(regBody))
+	r.ServeHTTP(w, req)
+	if w.Code != http.StatusOK {
+		t.Fatalf("注册用户失败: %d %s", w.Code, w.Body.String())
+	}
+	var regResp AuthResponse
+	_ = json.Unmarshal(w.Body.Bytes(), &regResp)
+	token := regResp.Token
+
+	// 2. 参数校验 400 INVALID_PARAMS
+	invalidOverview := []string{
+		"/api/v1/calendar/overview?recent_days=0",
+		"/api/v1/calendar/overview?recent_days=31",
+		"/api/v1/calendar/overview?recent_days=abc",
+		"/api/v1/calendar/overview?recent_limit=0",
+		"/api/v1/calendar/overview?recent_limit=21",
+		"/api/v1/calendar/overview?upcoming_limit=0",
+		"/api/v1/calendar/overview?upcoming_limit=51",
+	}
+	for _, ep := range invalidOverview {
+		w = httptest.NewRecorder()
+		req, _ = http.NewRequest(http.MethodGet, ep, nil)
+		req.Header.Set("Authorization", "Bearer "+token)
+		r.ServeHTTP(w, req)
+		if w.Code != http.StatusBadRequest || !strings.Contains(w.Body.String(), "INVALID_PARAMS") {
+			t.Fatalf("期望 %s 返回 400 INVALID_PARAMS，实际 %d %s", ep, w.Code, w.Body.String())
+		}
+	}
+
+	invalidAnalytics := []string{
+		"/api/v1/calendar/analytics?start_date=2026-13-01",
+		"/api/v1/calendar/analytics?end_date=bad-date",
+		"/api/v1/calendar/analytics?start_date=2026-2-5&end_date=2026-02-10",
+		"/api/v1/calendar/analytics?start_date=2026-12-10&end_date=2026-12-01",
+		"/api/v1/calendar/analytics?start_date=2025-01-01&end_date=2026-01-03",
+	}
+	for _, ep := range invalidAnalytics {
+		w = httptest.NewRecorder()
+		req, _ = http.NewRequest(http.MethodGet, ep, nil)
+		req.Header.Set("Authorization", "Bearer "+token)
+		r.ServeHTTP(w, req)
+		if w.Code != http.StatusBadRequest || !strings.Contains(w.Body.String(), "INVALID_PARAMS") {
+			t.Fatalf("期望 %s 返回 400 INVALID_PARAMS，实际 %d %s", ep, w.Code, w.Body.String())
+		}
+	}
+
+	// 3. 空区间返回 peak_hour = -1 且默认跨度为 30 天
+	w = httptest.NewRecorder()
+	req, _ = http.NewRequest(http.MethodGet, "/api/v1/calendar/analytics", nil)
+	req.Header.Set("Authorization", "Bearer "+token)
+	r.ServeHTTP(w, req)
+	if w.Code != http.StatusOK {
+		t.Fatalf("空库访问 analytics 失败: %d %s", w.Code, w.Body.String())
+	}
+	var emptyAnalytics storage.DateAnalyticsResult
+	_ = json.Unmarshal(w.Body.Bytes(), &emptyAnalytics)
+	if emptyAnalytics.SpanDays != 30 || len(emptyAnalytics.DailySeries) != 30 || emptyAnalytics.Summary.PeakHour != -1 {
+		t.Fatalf("空库 analytics 默认返回异常: span=%d series=%d peak=%d", emptyAnalytics.SpanDays, len(emptyAnalytics.DailySeries), emptyAnalytics.Summary.PeakHour)
+	}
+
+	// 4. 写入真实索引数据（含已解锁普通笔记与未解锁时光胶囊），验证端到端 HTTP 响应与脱敏
+	shLoc, _ := time.LoadLocation("Asia/Shanghai")
+	now := time.Now().In(shLoc)
+	todayStr := now.Format("2006-01-02")
+	yesterdayStr := now.AddDate(0, 0, -1).Format("2006-01-02")
+	tomorrow := now.Add(24 * time.Hour)
+	pastDue := now.Add(-2 * time.Hour)
+	futureUnlock := now.Add(72 * time.Hour).Format(time.RFC3339)
+
+	idx, err := env.indexMgr.GetUserIndex("cal_stats@test.local")
+	if err != nil {
+		t.Fatal(err)
+	}
+	n1 := &storage.Note{
+		NoteFrontMatter: storage.NoteFrontMatter{
+			ID:               "api_n1",
+			CreatedAt:        now.Add(-1 * time.Hour).Format(time.RFC3339),
+			UpdatedAt:        now.Add(-1 * time.Hour).Format(time.RFC3339),
+			RawContent:       "公开笔记原稿",
+			ProcessingStatus: "ready",
+			Tags:             []string{"工作"},
+			Mood:             "focus",
+			Reminders: []storage.Reminder{
+				{ID: "rem_due", Title: "已逾期任务", RemindAt: pastDue.Format(time.RFC3339), Status: "pending"},
+				{ID: "rem_fut", Title: "明天任务", RemindAt: tomorrow.Format(time.RFC3339), Status: "pending"},
+				{ID: "rem_done", Title: "已完成任务", RemindAt: now.Add(-30 * time.Minute).Format(time.RFC3339), Status: "completed"},
+			},
+		},
+		PolishedContent: "公开笔记整理内容ABC",
+	}
+	nLocked := &storage.Note{
+		NoteFrontMatter: storage.NoteFrontMatter{
+			ID:               "api_n_locked",
+			CreatedAt:        now.Add(-20 * time.Minute).Format(time.RFC3339),
+			UpdatedAt:        now.Add(-20 * time.Minute).Format(time.RFC3339),
+			RawContent:       "LOCKED_SECRET_RAW",
+			ProcessingStatus: "ready",
+			Tags:             []string{"LOCKED_SECRET_TAG"},
+			Mood:             "LOCKED_SECRET_MOOD",
+			UnlockAt:         futureUnlock,
+			Reminders: []storage.Reminder{
+				{ID: "rem_locked", Title: "LOCKED_SECRET_REM", RemindAt: tomorrow.Format(time.RFC3339), Status: "pending"},
+			},
+		},
+		PolishedContent: "LOCKED_SECRET_POLISHED",
+	}
+	if err := idx.IndexNote(n1, shLoc); err != nil {
+		t.Fatal(err)
+	}
+	if err := idx.IndexNote(nLocked, shLoc); err != nil {
+		t.Fatal(err)
+	}
+
+	w = httptest.NewRecorder()
+	req, _ = http.NewRequest(http.MethodGet, "/api/v1/calendar/overview?recent_days=7&recent_limit=5&upcoming_limit=10", nil)
+	req.Header.Set("Authorization", "Bearer "+token)
+	r.ServeHTTP(w, req)
+	if w.Code != http.StatusOK {
+		t.Fatalf("GET /calendar/overview 失败: %d %s", w.Code, w.Body.String())
+	}
+	ovBody := w.Body.String()
+	for _, secret := range []string{"LOCKED_SECRET_RAW", "LOCKED_SECRET_POLISHED", "LOCKED_SECRET_TAG", "LOCKED_SECRET_MOOD", "LOCKED_SECRET_REM"} {
+		if strings.Contains(ovBody, secret) {
+			t.Fatalf("/calendar/overview 泄漏未解锁胶囊敏感字段 %q: %s", secret, ovBody)
+		}
+	}
+	var ov storage.CalendarOverviewResult
+	_ = json.Unmarshal(w.Body.Bytes(), &ov)
+	if ov.Today != todayStr || ov.PastStats.NotesLast7d != 2 || ov.PastStats.CompletedTodosLast7d != 1 || ov.PendingTotal != 2 || ov.OverdueCount != 1 {
+		t.Fatalf("/calendar/overview 统计结果异常: %+v", ov)
+	}
+	if len(ov.UpcomingReminders) != 2 || ov.UpcomingReminders[0].RemID != "rem_due" || !ov.UpcomingReminders[0].IsOverdue {
+		t.Fatalf("/calendar/overview 待办排序或逾期标记异常: %+v", ov.UpcomingReminders)
+	}
+
+	w = httptest.NewRecorder()
+	req, _ = http.NewRequest(http.MethodGet, fmt.Sprintf("/api/v1/calendar/analytics?start_date=%s&end_date=%s", yesterdayStr, todayStr), nil)
+	req.Header.Set("Authorization", "Bearer "+token)
+	r.ServeHTTP(w, req)
+	if w.Code != http.StatusOK {
+		t.Fatalf("GET /calendar/analytics 失败: %d %s", w.Code, w.Body.String())
+	}
+	anBody := w.Body.String()
+	for _, secret := range []string{"LOCKED_SECRET_TAG", "LOCKED_SECRET_MOOD"} {
+		if strings.Contains(anBody, secret) {
+			t.Fatalf("/calendar/analytics 泄漏未解锁胶囊字段 %q: %s", secret, anBody)
+		}
+	}
+	var an storage.DateAnalyticsResult
+	_ = json.Unmarshal(w.Body.Bytes(), &an)
+	if an.SpanDays != 2 || an.Summary.TotalNotes != 2 || an.Summary.CapsuleCount != 1 || an.Summary.TotalWords != 11 {
+		t.Fatalf("/calendar/analytics 汇总异常: %+v", an.Summary)
+	}
+}
+
+func TestCalendarEventsAndReminderTimeRangeAPI(t *testing.T) {
+	env := setupTestServerFull(t, nil, nil)
+	defer env.cleanup()
+	r := env.router
+
+	regBody := `{"email":"range_user@test.local","password":"Password123!"}`
+	rw := httptest.NewRecorder()
+	rReq, _ := http.NewRequest(http.MethodPost, "/api/v1/auth/register", strings.NewReader(regBody))
+	rReq.Header.Set("Content-Type", "application/json")
+	r.ServeHTTP(rw, rReq)
+	if rw.Code != http.StatusCreated && rw.Code != http.StatusOK {
+		t.Fatalf("注册测试账号失败: %d %s", rw.Code, rw.Body.String())
+	}
+	var regResp AuthResponse
+	_ = json.Unmarshal(rw.Body.Bytes(), &regResp)
+	token := regResp.Token
+
+	// 1. 创建带开始和结束时间的排期待办笔记（支持一次原子写入）
+	createPayload := `{
+		"raw_content": "完成季度架构评审准备并开展会议",
+		"tags": ["工作/规划"],
+		"reminders": [
+			{
+				"title": "季度架构评审会",
+				"remind_at": "2026-12-10T14:00:00+08:00",
+				"start_at": "2026-12-10T14:00:00+08:00",
+				"end_at": "2026-12-10T16:30:00+08:00"
+			},
+			{
+				"title": "跨天发布窗口",
+				"start_at": "2026-12-11T09:00:00+08:00",
+				"end_at": "2026-12-13T18:00:00+08:00"
+			}
+		]
+	}`
+	w := httptest.NewRecorder()
+	req, _ := http.NewRequest(http.MethodPost, "/api/v1/notes", strings.NewReader(createPayload))
+	req.Header.Set("Authorization", "Bearer "+token)
+	req.Header.Set("Content-Type", "application/json")
+	r.ServeHTTP(w, req)
+	if w.Code != http.StatusAccepted {
+		t.Fatalf("POST /notes 带排期待办失败: %d %s", w.Code, w.Body.String())
+	}
+	var created struct {
+		ID     string `json:"id"`
+		Status string `json:"status"`
+	}
+	_ = json.Unmarshal(w.Body.Bytes(), &created)
+	if created.ID == "" || created.Status != "ready" {
+		t.Fatalf("带排期创建笔记应立即 ready: %+v", created)
+	}
+
+	// 2. 校验结束时间早于开始时间必须返回 400
+	invalidRangePayload := `{
+		"reminders": [
+			{
+				"title": "非法时间段",
+				"start_at": "2026-12-10T16:00:00+08:00",
+				"end_at": "2026-12-10T14:00:00+08:00"
+			}
+		]
+	}`
+	w = httptest.NewRecorder()
+	req, _ = http.NewRequest(http.MethodPut, "/api/v1/notes/"+created.ID, strings.NewReader(invalidRangePayload))
+	req.Header.Set("Authorization", "Bearer "+token)
+	req.Header.Set("Content-Type", "application/json")
+	r.ServeHTTP(w, req)
+	if w.Code != http.StatusBadRequest {
+		t.Fatalf("结束时间早于开始时间应返回 400，实际 %d %s", w.Code, w.Body.String())
+	}
+
+	// 3. 调用 GET /api/v1/calendar/events 验证返回区间事件
+	w = httptest.NewRecorder()
+	req, _ = http.NewRequest(http.MethodGet, "/api/v1/calendar/events?start_date=2026-12-10&end_date=2026-12-14", nil)
+	req.Header.Set("Authorization", "Bearer "+token)
+	r.ServeHTTP(w, req)
+	if w.Code != http.StatusOK {
+		t.Fatalf("GET /calendar/events 失败: %d %s", w.Code, w.Body.String())
+	}
+	var evts storage.CalendarEventsResult
+	if err := json.Unmarshal(w.Body.Bytes(), &evts); err != nil {
+		t.Fatalf("解析 events 失败: %v", err)
+	}
+	if len(evts.Todos) != 2 {
+		t.Fatalf("预期返回 2 条待办事件，实际 %d: %+v", len(evts.Todos), evts.Todos)
+	}
+	if !evts.Todos[0].IsMultiDay || evts.Todos[0].StartDate != "2026-12-11" || evts.Todos[0].EndDate != "2026-12-13" {
+		t.Fatalf("跨天事件结构异常: %+v", evts.Todos[0])
+	}
+	if evts.Todos[1].IsMultiDay || !evts.Todos[1].IsTimeRange || !strings.Contains(evts.Todos[1].EndAt, "16:30:00") {
+		t.Fatalf("单日时段事件结构异常: %+v", evts.Todos[1])
+	}
+
+	// 4. 参数校验：跨度超过 93 天或倒序应返回 400
+	w = httptest.NewRecorder()
+	req, _ = http.NewRequest(http.MethodGet, "/api/v1/calendar/events?start_date=2026-01-01&end_date=2026-06-01", nil)
+	req.Header.Set("Authorization", "Bearer "+token)
+	r.ServeHTTP(w, req)
+	if w.Code != http.StatusBadRequest {
+		t.Fatalf("超跨度查询应返回 400，实际 %d", w.Code)
+	}
+
+	// 5. 仅附带 tags（无 reminders）创建笔记时，标签不应被静默丢弃且自动去重
+	tagOnlyPayload := `{"raw_content":"仅带初始标签的随手记","tags":["#工作/复盘","工作/复盘","  个人  "]}`
+	w = httptest.NewRecorder()
+	req, _ = http.NewRequest(http.MethodPost, "/api/v1/notes", strings.NewReader(tagOnlyPayload))
+	req.Header.Set("Authorization", "Bearer "+token)
+	req.Header.Set("Content-Type", "application/json")
+	r.ServeHTTP(w, req)
+	if w.Code != http.StatusAccepted {
+		t.Fatalf("POST /notes 附带初始标签失败: %d %s", w.Code, w.Body.String())
+	}
+	var tagCreated struct {
+		ID string `json:"id"`
+	}
+	_ = json.Unmarshal(w.Body.Bytes(), &tagCreated)
+	time.Sleep(150 * time.Millisecond)
+	w = httptest.NewRecorder()
+	req, _ = http.NewRequest(http.MethodGet, "/api/v1/notes/"+tagCreated.ID, nil)
+	req.Header.Set("Authorization", "Bearer "+token)
+	r.ServeHTTP(w, req)
+	if w.Code != http.StatusOK {
+		t.Fatalf("GET 附带标签笔记失败: %d", w.Code)
+	}
+	var fetchedTagNote storage.Note
+	_ = json.Unmarshal(w.Body.Bytes(), &fetchedTagNote)
+	if len(fetchedTagNote.Tags) != 2 || fetchedTagNote.Tags[0] != "工作/复盘" || fetchedTagNote.Tags[1] != "个人" {
+		t.Fatalf("附带初始标签不应被丢弃或重复: %+v", fetchedTagNote.Tags)
 	}
 }

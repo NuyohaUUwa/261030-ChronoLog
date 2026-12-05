@@ -165,6 +165,8 @@ export interface Reminder {
   id: string;
   title: string;
   remind_at: string;
+  start_at?: string;
+  end_at?: string;
   status: 'pending' | 'completed' | 'cancelled';
   notification_status: 'pending' | 'sent' | 'failed';
   reason?: string;
@@ -215,6 +217,136 @@ export interface HeatmapSummary {
   active_days: number;
   current_streak: number;
   longest_streak: number;
+}
+
+export interface OverviewNoteItem {
+  id: string;
+  date: string;
+  created_at: string;
+  preview: string;
+  tags: string[];
+  mood?: string;
+  is_locked_capsule: boolean;
+  completed_reminders_count: number;
+  pending_reminders_count: number;
+}
+
+export interface OverviewReminderItem {
+  note_id: string;
+  rem_id: string;
+  title: string;
+  remind_at: string;
+  start_at?: string;
+  end_at?: string;
+  date: string;
+  is_overdue: boolean;
+  tags: string[];
+  note_preview: string;
+}
+
+export interface CalendarEventNote {
+  id: string;
+  date: string;
+  created_at: string;
+  preview: string;
+  tags: string[];
+  mood?: string;
+  is_locked_capsule: boolean;
+  pending_todos: number;
+  completed_todos: number;
+}
+
+export interface CalendarEventTodo {
+  note_id: string;
+  rem_id: string;
+  title: string;
+  remind_at: string;
+  start_at: string;
+  end_at?: string;
+  start_date: string;
+  end_date: string;
+  is_multi_day: boolean;
+  is_time_range: boolean;
+  status: 'pending' | 'completed' | 'cancelled';
+  is_overdue: boolean;
+  reason?: string;
+  tags: string[];
+  note_preview: string;
+}
+
+export interface CalendarEventsResponse {
+  start_date: string;
+  end_date: string;
+  notes: CalendarEventNote[];
+  todos: CalendarEventTodo[];
+}
+
+export interface CalendarOverview {
+  today: string;
+  recent_days: number;
+  past_stats: {
+    notes_last_7d: number;
+    active_days_last_7d: number;
+    completed_todos_last_7d: number;
+  };
+  recent_notes: OverviewNoteItem[];
+  upcoming_reminders: OverviewReminderItem[];
+  pending_total: number;
+  overdue_count: number;
+}
+
+export interface DailyAnalyticsPoint {
+  date: string;
+  weekday: number;
+  notes_count: number;
+  words_count: number;
+  reminders_total: number;
+  reminders_completed: number;
+  reminders_pending: number;
+  reminders_cancelled: number;
+  moods: Record<string, number>;
+  top_tags: TagCount[];
+  peak_hour: number;
+}
+
+export interface WeekdayAnalyticsItem {
+  weekday: number;
+  label: string;
+  notes_count: number;
+  words_count: number;
+  reminders_completed: number;
+}
+
+export interface MoodAnalyticsItem {
+  mood: string;
+  count: number;
+}
+
+export interface AnalyticsSummary {
+  total_notes: number;
+  active_days: number;
+  activity_rate: number;
+  avg_notes_per_active_day: number;
+  total_words: number;
+  avg_words_per_note: number;
+  reminders_total: number;
+  reminders_completed: number;
+  reminders_pending: number;
+  reminders_cancelled: number;
+  completion_rate: number;
+  capsule_count: number;
+  peak_hour: number;
+}
+
+export interface DateAnalyticsResponse {
+  start_date: string;
+  end_date: string;
+  span_days: number;
+  summary: AnalyticsSummary;
+  daily_series: DailyAnalyticsPoint[];
+  weekday_distribution: WeekdayAnalyticsItem[];
+  mood_distribution: MoodAnalyticsItem[];
+  tag_distribution: TagCount[];
 }
 
 export type ReviewTemplateId = 'weekly_report' | 'daily_summary' | 'personal_review';
@@ -290,6 +422,16 @@ export interface CreateNoteOptions {
   unlock_at?: string;
   mood?: string;
   client_request_id?: string;
+  tags?: string[];
+  reminders?: Array<{
+    id?: string;
+    title: string;
+    remind_at?: string;
+    start_at?: string;
+    end_at?: string;
+    status?: Reminder['status'];
+    reason?: string;
+  }>;
 }
 
 export interface ApiRequestOverride {
@@ -461,6 +603,8 @@ export default {
         ...(options?.unlock_at ? { unlock_at: options.unlock_at } : {}),
         ...(options?.mood ? { mood: options.mood } : {}),
         ...(options?.client_request_id ? { client_request_id: options.client_request_id } : {}),
+        ...(options?.tags && options.tags.length > 0 ? { tags: options.tags } : {}),
+        ...(options?.reminders && options.reminders.length > 0 ? { reminders: options.reminders } : {}),
       },
       config
     );
@@ -498,6 +642,15 @@ export default {
     return apiClient.get<HeatmapSummary>('/calendar/heatmap', {
       params: year ? { year } : undefined,
     });
+  },
+  getCalendarOverview() {
+    return apiClient.get<CalendarOverview>('/calendar/overview');
+  },
+  getCalendarAnalytics(params?: { start_date?: string; end_date?: string }) {
+    return apiClient.get<DateAnalyticsResponse>('/calendar/analytics', { params });
+  },
+  getCalendarEvents(params: { start_date: string; end_date: string }) {
+    return apiClient.get<CalendarEventsResponse>('/calendar/events', { params });
   },
   getTags() {
     return apiClient.get<{ tags: TagCount[] }>('/tags');
@@ -597,6 +750,7 @@ export default {
   checkHealth() {
     return apiClient.get<{
       status: string;
+      version?: string;
       time: string;
       ai_mode: string;
       notifications_mode: string;

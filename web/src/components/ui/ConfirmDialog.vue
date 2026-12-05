@@ -1,21 +1,22 @@
 <template>
-  <Transition name="cl-dialog">
-    <div
-      v-if="uiStore.confirmState"
-      class="cl-dialog-backdrop fixed inset-0 z-50 flex items-end sm:items-center justify-center p-3 sm:p-4 bg-slate-950/50 backdrop-blur-[2px]"
-      @click.self="onCancel"
-      @keydown.esc.prevent="onCancel"
-      @keydown.tab="onTabTrap"
-    >
+  <Teleport to="body">
+    <Transition name="cl-dialog">
       <div
-        ref="dialogRef"
-        role="dialog"
-        aria-modal="true"
-        aria-labelledby="cl-confirm-title"
-        aria-describedby="cl-confirm-desc"
-        tabindex="-1"
-        class="cl-card-solid w-full max-w-md rounded-[var(--cl-radius-outer,16px)] p-5 sm:p-6 shadow-2xl outline-none"
+        v-if="uiStore.confirmState"
+        class="cl-dialog-backdrop fixed inset-0 z-50 flex items-end sm:items-center justify-center p-3 sm:p-4 bg-slate-950/50 backdrop-blur-[3px]"
+        @click.self="onCancel"
+        @keydown.esc.prevent="onCancel"
+        @keydown.tab="onTabTrap"
       >
+        <div
+          ref="dialogRef"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="cl-confirm-title"
+          aria-describedby="cl-confirm-desc"
+          tabindex="-1"
+          class="cl-popover w-full max-w-md rounded-outer p-5 sm:p-6 outline-none"
+        >
         <div class="flex items-start gap-3">
           <div
             :class="[
@@ -71,8 +72,9 @@
           </button>
         </div>
       </div>
-    </div>
-  </Transition>
+      </div>
+    </Transition>
+  </Teleport>
 </template>
 
 <script setup lang="ts">

@@ -9,7 +9,12 @@
 
     <Navbar v-if="authStore.isAuthenticated" />
 
-    <main id="main-content" tabindex="-1" class="flex-1 cl-main-safe-pad outline-none">
+    <main
+      id="main-content"
+      tabindex="-1"
+      class="flex-1 outline-none"
+      :class="authStore.isAuthenticated ? 'cl-main-safe-pad' : ''"
+    >
       <router-view />
     </main>
 
@@ -19,45 +24,23 @@
       aria-label="移动端主导航"
       class="md:hidden fixed bottom-0 left-0 right-0 z-30 cl-nav border-t safe-area-bottom"
     >
-      <div class="min-h-[3.5rem] grid grid-cols-4 items-stretch px-1">
+      <div class="min-h-[3.5rem] grid grid-cols-4 items-stretch px-2">
         <router-link
-          to="/"
-          :aria-current="$route.path === '/' ? 'page' : undefined"
-          class="cl-touch-target min-h-[44px] flex flex-col items-center justify-center gap-0.5 py-1.5 text-[11px] font-medium transition-colors"
-          :class="$route.path === '/' ? 'cl-accent-text' : 'cl-text-muted hover:cl-text'"
+          v-for="item in MOBILE_NAV_ITEMS"
+          :key="item.to"
+          :to="item.to"
+          :aria-current="isMobileNavActive(item.to) ? 'page' : undefined"
+          class="relative cl-touch-target min-h-[48px] flex flex-col items-center justify-center gap-0.5 py-1.5 text-[11px] font-medium transition-colors"
+          :class="isMobileNavActive(item.to) ? 'cl-accent-text' : 'cl-text-muted hover:cl-text'"
         >
-          <PenLine class="w-[18px] h-[18px]" aria-hidden="true" />
-          <span>记事</span>
-        </router-link>
-
-        <router-link
-          to="/reviews"
-          :aria-current="$route.path === '/reviews' ? 'page' : undefined"
-          class="cl-touch-target min-h-[44px] flex flex-col items-center justify-center gap-0.5 py-1.5 text-[11px] font-medium transition-colors"
-          :class="$route.path === '/reviews' ? 'cl-accent-text' : 'cl-text-muted hover:cl-text'"
-        >
-          <FileText class="w-[18px] h-[18px]" aria-hidden="true" />
-          <span>复盘</span>
-        </router-link>
-
-        <router-link
-          to="/calendar"
-          :aria-current="$route.path === '/calendar' ? 'page' : undefined"
-          class="cl-touch-target min-h-[44px] flex flex-col items-center justify-center gap-0.5 py-1.5 text-[11px] font-medium transition-colors"
-          :class="$route.path === '/calendar' ? 'cl-accent-text' : 'cl-text-muted hover:cl-text'"
-        >
-          <CalendarIcon class="w-[18px] h-[18px]" aria-hidden="true" />
-          <span>日历</span>
-        </router-link>
-
-        <router-link
-          to="/settings"
-          :aria-current="$route.path === '/settings' ? 'page' : undefined"
-          class="cl-touch-target min-h-[44px] flex flex-col items-center justify-center gap-0.5 py-1.5 text-[11px] font-medium transition-colors"
-          :class="$route.path === '/settings' ? 'cl-accent-text' : 'cl-text-muted hover:cl-text'"
-        >
-          <Settings class="w-[18px] h-[18px]" aria-hidden="true" />
-          <span>设置</span>
+          <span
+            v-if="isMobileNavActive(item.to)"
+            class="absolute top-0 left-1/2 -translate-x-1/2 w-6 h-[2.5px] rounded-b-full"
+            style="background-color: var(--cl-accent)"
+            aria-hidden="true"
+          ></span>
+          <component :is="item.icon" class="w-[18px] h-[18px]" aria-hidden="true" />
+          <span>{{ item.label }}</span>
         </router-link>
       </div>
     </nav>
@@ -84,11 +67,25 @@ import Navbar from './components/Navbar.vue';
 import ToastContainer from './components/ui/ToastContainer.vue';
 import ConfirmDialog from './components/ui/ConfirmDialog.vue';
 
+const MOBILE_NAV_ITEMS = [
+  { to: '/', label: '记事', icon: PenLine },
+  { to: '/reviews', label: '复盘', icon: FileText },
+  { to: '/calendar', label: '日历', icon: CalendarIcon },
+  { to: '/settings', label: '设置', icon: Settings },
+] as const;
+
 const route = useRoute();
 const router = useRouter();
 const authStore = useAuthStore();
 const uiStore = useUiStore();
 const { isKeyboardOpen } = useViewportKeyboard();
+
+function isMobileNavActive(to: string): boolean {
+  if (to === '/calendar') {
+    return route.path === '/calendar' || route.path.startsWith('/calendar/');
+  }
+  return route.path === to;
+}
 
 let focusOutTimer: number | undefined;
 
@@ -165,6 +162,10 @@ function handleHardwareBack(): boolean {
     if (!uiStore.confirmState.busy) {
       void uiStore.resolveConfirm(false);
     }
+    return true;
+  }
+  if (authStore.isAuthenticated && route.path === '/calendar/full') {
+    void router.push('/calendar');
     return true;
   }
   if (authStore.isAuthenticated && route.path !== '/' && route.path !== '/login') {

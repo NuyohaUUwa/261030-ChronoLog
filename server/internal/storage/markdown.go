@@ -28,8 +28,10 @@ var noteIDRegex = regexp.MustCompile(`^[a-zA-Z0-9_\-]+$`)
 type Reminder struct {
 	ID                  string `yaml:"id" json:"id"`
 	Title               string `yaml:"title" json:"title"`
-	RemindAt            string `yaml:"remind_at" json:"remind_at"` // 带时区偏移 RFC 3339
-	Status              string `yaml:"status" json:"status"`       // pending | completed | cancelled
+	RemindAt            string `yaml:"remind_at" json:"remind_at"`               // 带时区偏移 RFC 3339
+	StartAt             string `yaml:"start_at,omitempty" json:"start_at,omitempty"` // 可选开始时间 RFC 3339
+	EndAt               string `yaml:"end_at,omitempty" json:"end_at,omitempty"`     // 可选结束时间 RFC 3339
+	Status              string `yaml:"status" json:"status"`                     // pending | completed | cancelled
 	NotificationStatus  string `yaml:"notification_status" json:"notification_status"` // pending | sent | failed
 	NotificationRetries int    `yaml:"notification_retries,omitempty" json:"notification_retries,omitempty"`
 	Reason              string `yaml:"reason,omitempty" json:"reason,omitempty"`
@@ -156,6 +158,11 @@ func (s *MarkdownStore) SaveNoteRawWithMeta(email, rawContent, unlockAt, mood st
 
 // SaveNoteRawWithClientID 创建并原子落盘初始随手记（支持附带客户端幂等请求 ID、时光胶囊解锁时间与情绪气象）
 func (s *MarkdownStore) SaveNoteRawWithClientID(email, rawContent, unlockAt, mood, clientRequestID string, loc *time.Location) (*Note, error) {
+	return s.SaveNoteRawWithTags(email, rawContent, unlockAt, mood, clientRequestID, nil, loc)
+}
+
+// SaveNoteRawWithTags 创建并原子落盘初始随手记，同时可选保留用户初始标签
+func (s *MarkdownStore) SaveNoteRawWithTags(email, rawContent, unlockAt, mood, clientRequestID string, tags []string, loc *time.Location) (*Note, error) {
 	now := time.Now()
 	if loc != nil {
 		now = now.In(loc)
@@ -163,6 +170,13 @@ func (s *MarkdownStore) SaveNoteRawWithClientID(email, rawContent, unlockAt, moo
 	id := GenerateNoteID(now)
 	taskID := GenerateTaskID()
 	timeStr := now.Format(time.RFC3339Nano)
+
+	safeTags := make([]string, 0, len(tags))
+	for _, t := range tags {
+		if trimmed := strings.TrimSpace(t); trimmed != "" {
+			safeTags = append(safeTags, trimmed)
+		}
+	}
 
 	note := &Note{
 		NoteFrontMatter: NoteFrontMatter{
@@ -174,13 +188,58 @@ func (s *MarkdownStore) SaveNoteRawWithClientID(email, rawContent, unlockAt, moo
 			UserEdited:       false,
 			RawContent:       rawContent, // 无损保留原样，不截断空白
 			ProcessingStatus: "processing",
-			Tags:             []string{},
+			Tags:             safeTags,
 			Reminders:        []Reminder{},
 			UnlockAt:         strings.TrimSpace(unlockAt),
 			Mood:             strings.TrimSpace(mood),
 			ClientRequestID:  strings.TrimSpace(clientRequestID),
 		},
 		PolishedContent: "",
+	}
+
+	if err := s.WriteNoteAtomic(email, note); err != nil {
+		return nil, err
+	}
+	return note, nil
+}
+
+// SaveNoteInitial 创建带初始标签/排期提醒的笔记（已包含用户明确排期，直接 ready 且避免异步 AI 覆盖）
+func (s *MarkdownStore) SaveNoteInitial(email, rawContent, unlockAt, mood, clientRequestID string, tags []string, reminders []Reminder, loc *time.Location) (*Note, error) {
+	now := time.Now()
+	if loc != nil {
+		now = now.In(loc)
+	}
+	id := GenerateNoteID(now)
+	timeStr := now.Format(time.RFC3339Nano)
+
+	safeTags := make([]string, 0, len(tags))
+	for _, t := range tags {
+		if trimmed := strings.TrimSpace(t); trimmed != "" {
+			safeTags = append(safeTags, trimmed)
+		}
+	}
+	safeReminders := reminders
+	if safeReminders == nil {
+		safeReminders = []Reminder{}
+	}
+
+	note := &Note{
+		NoteFrontMatter: NoteFrontMatter{
+			ID:               id,
+			CreatedAt:        timeStr,
+			UpdatedAt:        timeStr,
+			Revision:         1,
+			CurrentTaskID:    "",
+			UserEdited:       true,
+			RawContent:       rawContent,
+			ProcessingStatus: "ready",
+			Tags:             safeTags,
+			Reminders:        safeReminders,
+			UnlockAt:         strings.TrimSpace(unlockAt),
+			Mood:             strings.TrimSpace(mood),
+			ClientRequestID:  strings.TrimSpace(clientRequestID),
+		},
+		PolishedContent: strings.TrimSpace(rawContent),
 	}
 
 	if err := s.WriteNoteAtomic(email, note); err != nil {

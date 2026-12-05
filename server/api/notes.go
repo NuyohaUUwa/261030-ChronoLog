@@ -60,10 +60,12 @@ func NewNotesHandler(
 }
 
 type CreateNoteRequest struct {
-	RawContent      string `json:"raw_content" binding:"required"`
-	UnlockAt        string `json:"unlock_at,omitempty"`
-	Mood            string `json:"mood,omitempty"`
-	ClientRequestID string `json:"client_request_id,omitempty"`
+	RawContent      string             `json:"raw_content" binding:"required"`
+	UnlockAt        string             `json:"unlock_at,omitempty"`
+	Mood            string             `json:"mood,omitempty"`
+	ClientRequestID string             `json:"client_request_id,omitempty"`
+	Tags            []string           `json:"tags,omitempty"`
+	Reminders       []storage.Reminder `json:"reminders,omitempty"`
 }
 
 type UpdateNoteRequest struct {
@@ -108,7 +110,37 @@ func (e validationError) Error() string {
 	return e.message
 }
 
-const maxRemindersPerNote = 20
+const (
+	maxRemindersPerNote = 20
+	maxTagsPerNote      = 32
+	maxTagRunes         = 80
+)
+
+func normalizeNoteTags(rawTags []string) ([]string, error) {
+	if len(rawTags) == 0 {
+		return []string{}, nil
+	}
+	seen := make(map[string]struct{}, len(rawTags))
+	out := make([]string, 0, len(rawTags))
+	for _, raw := range rawTags {
+		cleaned := strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(raw), "#"))
+		if cleaned == "" {
+			continue
+		}
+		if utf8.RuneCountInString(cleaned) > maxTagRunes {
+			return nil, validationError{message: fmt.Sprintf("单个标签长度不能超过 %d 个字符", maxTagRunes)}
+		}
+		if _, dup := seen[cleaned]; dup {
+			continue
+		}
+		seen[cleaned] = struct{}{}
+		out = append(out, cleaned)
+		if len(out) > maxTagsPerNote {
+			return nil, validationError{message: fmt.Sprintf("单条笔记最多支持 %d 个标签", maxTagsPerNote)}
+		}
+	}
+	return out, nil
+}
 
 func normalizeReminderTimestamp(raw string, loc *time.Location) (string, error) {
 	trimmed := strings.TrimSpace(raw)
@@ -158,9 +190,44 @@ func normalizeUpdateReminders(reminders []storage.Reminder, existing []storage.R
 			return nil, validationError{message: "提醒标题长度不能超过 120 个字符"}
 		}
 
-		remindAt, err := normalizeReminderTimestamp(r.RemindAt, loc)
+		startAt := ""
+		if strings.TrimSpace(r.StartAt) != "" {
+			parsedStart, err := normalizeReminderTimestamp(r.StartAt, loc)
+			if err != nil {
+				return nil, validationError{message: "开始时间格式无效，请使用 RFC3339 或 YYYY-MM-DDTHH:mm 格式"}
+			}
+			startAt = parsedStart
+		}
+
+		remindAtRaw := strings.TrimSpace(r.RemindAt)
+		if remindAtRaw == "" && startAt != "" {
+			remindAtRaw = startAt
+		}
+		remindAt, err := normalizeReminderTimestamp(remindAtRaw, loc)
 		if err != nil {
 			return nil, err
+		}
+
+		endAt := ""
+		if strings.TrimSpace(r.EndAt) != "" {
+			parsedEnd, err := normalizeReminderTimestamp(r.EndAt, loc)
+			if err != nil {
+				return nil, validationError{message: "结束时间格式无效，请使用 RFC3339 或 YYYY-MM-DDTHH:mm 格式"}
+			}
+			if startAt == "" {
+				startAt = remindAt
+			}
+			st, errStart := time.Parse(time.RFC3339, startAt)
+			et, errEnd := time.Parse(time.RFC3339, parsedEnd)
+			if errStart != nil || errEnd != nil {
+				return nil, validationError{message: "起止时间格式无效"}
+			}
+			if et.Before(st) {
+				return nil, validationError{message: "结束时间不能早于开始时间"}
+			}
+			if et.After(st) {
+				endAt = parsedEnd
+			}
 		}
 
 		status := strings.ToLower(strings.TrimSpace(r.Status))
@@ -227,6 +294,8 @@ func normalizeUpdateReminders(reminders []storage.Reminder, existing []storage.R
 			ID:                  id,
 			Title:               title,
 			RemindAt:            remindAt,
+			StartAt:             startAt,
+			EndAt:               endAt,
 			Status:              status,
 			NotificationStatus:  notifStatus,
 			NotificationRetries: notifRetries,
@@ -311,8 +380,29 @@ func (h *NotesHandler) CreateNote(c *gin.Context) {
 		}
 	}
 
-	// 1. 毫秒级保存权威原稿至 Markdown 文件
-	note, err := h.mdStore.SaveNoteRawWithClientID(email, req.RawContent, unlockAt, mood, clientReqID, userLoc)
+	initialTags, tagErr := normalizeNoteTags(req.Tags)
+	if tagErr != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": gin.H{"code": "INVALID_PARAMS", "message": tagErr.Error()}})
+		return
+	}
+
+	var initialReminders []storage.Reminder
+	if len(req.Reminders) > 0 {
+		var remErr error
+		initialReminders, remErr = normalizeUpdateReminders(req.Reminders, nil, userLoc)
+		if remErr != nil {
+			c.JSON(http.StatusBadRequest, gin.H{"error": gin.H{"code": "INVALID_PARAMS", "message": remErr.Error()}})
+			return
+		}
+	}
+
+	// 1. 毫秒级保存权威原稿至 Markdown 文件（若附带排期提醒则直接写入 ready 状态，防止异步 AI 覆写排期）
+	var note *storage.Note
+	if len(initialReminders) > 0 {
+		note, err = h.mdStore.SaveNoteInitial(email, req.RawContent, unlockAt, mood, clientReqID, initialTags, initialReminders, userLoc)
+	} else {
+		note, err = h.mdStore.SaveNoteRawWithTags(email, req.RawContent, unlockAt, mood, clientReqID, initialTags, userLoc)
+	}
 	if err != nil {
 		locked = false
 		mu.Unlock()
@@ -330,8 +420,10 @@ func (h *NotesHandler) CreateNote(c *gin.Context) {
 	locked = false
 	mu.Unlock()
 
-	// 3. 异步启动 AI 处理流水线
-	go h.ProcessNoteAsync(email, note.ID, note.CurrentTaskID)
+	// 3. 异步启动 AI 处理流水线（仅非用户排期创建时运行）
+	if len(initialReminders) == 0 {
+		go h.ProcessNoteAsync(email, note.ID, note.CurrentTaskID)
+	}
 
 	// 4. 返回 HTTP 202 Accepted
 	c.JSON(http.StatusAccepted, gin.H{
@@ -423,7 +515,16 @@ func (h *NotesHandler) ProcessNoteAsync(email, noteID, taskID string) {
 		// 如果用户在处理期间从未手动编辑（未修改正文、未调整/清空标签与待办）
 		if !currentNote.UserEdited && currentNote.Revision == initialRevision {
 			currentNote.PolishedContent = result.PolishedContent
-			currentNote.Tags = result.Tags
+			if len(currentNote.Tags) > 0 {
+				combined := make([]string, 0, len(currentNote.Tags)+len(result.Tags))
+				combined = append(combined, currentNote.Tags...)
+				combined = append(combined, result.Tags...)
+				if mergedTags, mergeErr := normalizeNoteTags(combined); mergeErr == nil {
+					currentNote.Tags = mergedTags
+				}
+			} else {
+				currentNote.Tags = result.Tags
+			}
 			currentNote.Reminders = result.Reminders
 		}
 		return nil

@@ -8,6 +8,7 @@ import (
 	"math"
 	"os"
 	"path/filepath"
+	"regexp"
 	"sort"
 	"strings"
 	"sync"
@@ -84,6 +85,138 @@ type InsightsSummary struct {
 	PeakHour            int            `json:"peak_hour"`
 	PersonaTitle        string         `json:"persona_title"`
 	Badges              []InsightBadge `json:"badges"`
+}
+
+type CalendarPastStats struct {
+	NotesLast7d          int `json:"notes_last_7d"`
+	ActiveDaysLast7d     int `json:"active_days_last_7d"`
+	CompletedTodosLast7d int `json:"completed_todos_last_7d"`
+}
+
+type OverviewNoteItem struct {
+	ID                      string   `json:"id"`
+	Date                    string   `json:"date"`
+	CreatedAt               string   `json:"created_at"`
+	Preview                 string   `json:"preview"`
+	Tags                    []string `json:"tags"`
+	Mood                    string   `json:"mood"`
+	IsLockedCapsule         bool     `json:"is_locked_capsule"`
+	CompletedRemindersCount int      `json:"completed_reminders_count"`
+	PendingRemindersCount   int      `json:"pending_reminders_count"`
+}
+
+type OverviewReminderItem struct {
+	NoteID      string   `json:"note_id"`
+	RemID       string   `json:"rem_id"`
+	Title       string   `json:"title"`
+	RemindAt    string   `json:"remind_at"`
+	StartAt     string   `json:"start_at,omitempty"`
+	EndAt       string   `json:"end_at,omitempty"`
+	Date        string   `json:"date"`
+	IsOverdue   bool     `json:"is_overdue"`
+	Tags        []string `json:"tags"`
+	NotePreview string   `json:"note_preview"`
+}
+
+type CalendarEventNote struct {
+	ID              string   `json:"id"`
+	Date            string   `json:"date"`
+	CreatedAt       string   `json:"created_at"`
+	Preview         string   `json:"preview"`
+	Tags            []string `json:"tags"`
+	Mood            string   `json:"mood"`
+	IsLockedCapsule bool     `json:"is_locked_capsule"`
+	PendingTodos    int      `json:"pending_todos"`
+	CompletedTodos  int      `json:"completed_todos"`
+}
+
+type CalendarEventTodo struct {
+	NoteID      string   `json:"note_id"`
+	RemID       string   `json:"rem_id"`
+	Title       string   `json:"title"`
+	RemindAt    string   `json:"remind_at"`
+	StartAt     string   `json:"start_at"`
+	EndAt       string   `json:"end_at,omitempty"`
+	StartDate   string   `json:"start_date"`
+	EndDate     string   `json:"end_date"`
+	IsMultiDay  bool     `json:"is_multi_day"`
+	IsTimeRange bool     `json:"is_time_range"`
+	Status      string   `json:"status"`
+	IsOverdue   bool     `json:"is_overdue"`
+	Reason      string   `json:"reason,omitempty"`
+	Tags        []string `json:"tags"`
+	NotePreview string   `json:"note_preview"`
+}
+
+type CalendarEventsResult struct {
+	StartDate string              `json:"start_date"`
+	EndDate   string              `json:"end_date"`
+	Notes     []CalendarEventNote `json:"notes"`
+	Todos     []CalendarEventTodo `json:"todos"`
+}
+
+type CalendarOverviewResult struct {
+	Today             string                 `json:"today"`
+	RecentDays        int                    `json:"recent_days"`
+	PastStats         CalendarPastStats      `json:"past_stats"`
+	RecentNotes       []OverviewNoteItem     `json:"recent_notes"`
+	UpcomingReminders []OverviewReminderItem `json:"upcoming_reminders"`
+	PendingTotal      int                    `json:"pending_total"`
+	OverdueCount      int                    `json:"overdue_count"`
+}
+
+type DateAnalyticsSummary struct {
+	TotalNotes           int     `json:"total_notes"`
+	ActiveDays           int     `json:"active_days"`
+	ActivityRate         float64 `json:"activity_rate"`
+	AvgNotesPerActiveDay float64 `json:"avg_notes_per_active_day"`
+	TotalWords           int     `json:"total_words"`
+	AvgWordsPerNote      int     `json:"avg_words_per_note"`
+	RemindersTotal       int     `json:"reminders_total"`
+	RemindersCompleted   int     `json:"reminders_completed"`
+	RemindersPending     int     `json:"reminders_pending"`
+	RemindersCancelled   int     `json:"reminders_cancelled"`
+	CompletionRate       float64 `json:"completion_rate"`
+	CapsuleCount         int     `json:"capsule_count"`
+	PeakHour             int     `json:"peak_hour"`
+}
+
+type DailyAnalyticsPoint struct {
+	Date               string         `json:"date"`
+	Weekday            int            `json:"weekday"`
+	NotesCount         int            `json:"notes_count"`
+	WordsCount         int            `json:"words_count"`
+	RemindersTotal     int            `json:"reminders_total"`
+	RemindersCompleted int            `json:"reminders_completed"`
+	RemindersPending   int            `json:"reminders_pending"`
+	RemindersCancelled int            `json:"reminders_cancelled"`
+	Moods              map[string]int `json:"moods"`
+	TopTags            []TagCount     `json:"top_tags"`
+	PeakHour           int            `json:"peak_hour"`
+}
+
+type WeekdayAnalyticsItem struct {
+	Weekday            int    `json:"weekday"`
+	Label              string `json:"label"`
+	NotesCount         int    `json:"notes_count"`
+	WordsCount         int    `json:"words_count"`
+	RemindersCompleted int    `json:"reminders_completed"`
+}
+
+type MoodAnalyticsItem struct {
+	Mood  string `json:"mood"`
+	Count int    `json:"count"`
+}
+
+type DateAnalyticsResult struct {
+	StartDate           string                 `json:"start_date"`
+	EndDate             string                 `json:"end_date"`
+	SpanDays            int                    `json:"span_days"`
+	Summary             DateAnalyticsSummary   `json:"summary"`
+	DailySeries         []DailyAnalyticsPoint  `json:"daily_series"`
+	WeekdayDistribution []WeekdayAnalyticsItem `json:"weekday_distribution"`
+	MoodDistribution    []MoodAnalyticsItem    `json:"mood_distribution"`
+	TagDistribution     []TagCount             `json:"tag_distribution"`
 }
 
 type UserIndex struct {
@@ -509,9 +642,13 @@ func (u *UserIndex) GetCalendarSummary(year, month int, loc *time.Location) (*Ca
 		activeDates = []string{}
 	}
 
-	// 查询该月份具有 reminders 的分布
-	// 从 notes_meta 中抽取非空 reminders_json
-	queryReminders := `SELECT reminders_json FROM notes_meta WHERE reminders_json != '[]' AND reminders_json != ''`
+	if loc == nil {
+		loc = time.Local
+	}
+	nowInLoc := time.Now().In(loc)
+
+	// 查询该月份具有 reminders 的分布（严格排除未解封时光胶囊）
+	queryReminders := `SELECT unlock_at, reminders_json FROM notes_meta WHERE reminders_json != '[]' AND reminders_json != ''`
 	rRows, err := u.db.Query(queryReminders)
 	if err != nil {
 		return nil, err
@@ -520,8 +657,11 @@ func (u *UserIndex) GetCalendarSummary(year, month int, loc *time.Location) (*Ca
 
 	dateMap := make(map[string]*CalendarReminderDate)
 	for rRows.Next() {
-		var remJSON string
-		if err := rRows.Scan(&remJSON); err != nil {
+		var unlockAt, remJSON string
+		if err := rRows.Scan(&unlockAt, &remJSON); err != nil {
+			continue
+		}
+		if !IsNoteUnlocked(&Note{NoteFrontMatter: NoteFrontMatter{UnlockAt: unlockAt}}, nowInLoc, loc) {
 			continue
 		}
 		var rems []Reminder
@@ -530,24 +670,39 @@ func (u *UserIndex) GetCalendarSummary(year, month int, loc *time.Location) (*Ca
 		}
 
 		for _, r := range rems {
-			t, err := time.Parse(time.RFC3339, r.RemindAt)
-			if err != nil {
+			startT, endT, _, ok := ResolveReminderSpan(r, loc)
+			if !ok {
 				continue
 			}
-			rDateStr := t.In(loc).Format("2006-01-02")
-			if strings.HasPrefix(rDateStr, monthPrefix) {
-				item, exists := dateMap[rDateStr]
-				if !exists {
-					item = &CalendarReminderDate{
-						Date:       rDateStr,
-						Count:      0,
-						HasPending: false,
+			spanDates := enumerateSpanDates(startT, endT, 366)
+			if rt, hasRT := ParseTimestampFlexible(r.RemindAt, loc); hasRT {
+				rDate := rt.In(loc).Format("2006-01-02")
+				found := false
+				for _, d := range spanDates {
+					if d == rDate {
+						found = true
+						break
 					}
-					dateMap[rDateStr] = item
 				}
-				item.Count++
-				if r.Status == "pending" {
-					item.HasPending = true
+				if !found {
+					spanDates = append(spanDates, rDate)
+				}
+			}
+			for _, rDateStr := range spanDates {
+				if strings.HasPrefix(rDateStr, monthPrefix) {
+					item, exists := dateMap[rDateStr]
+					if !exists {
+						item = &CalendarReminderDate{
+							Date:       rDateStr,
+							Count:      0,
+							HasPending: false,
+						}
+						dateMap[rDateStr] = item
+					}
+					item.Count++
+					if r.Status == "pending" {
+						item.HasPending = true
+					}
 				}
 			}
 		}
@@ -654,17 +809,83 @@ func (u *UserIndex) RebuildIndex(notes []*Note, loc *time.Location) error {
 	return tx.Commit()
 }
 
+// ResolveReminderSpan 解析待办的起止时间段（兼容仅含 remind_at 的历史单点提醒）
+func ResolveReminderSpan(r Reminder, loc *time.Location) (startTime time.Time, endTime time.Time, isTimeRange bool, ok bool) {
+	if loc == nil {
+		loc = time.Local
+	}
+	var parsedStart time.Time
+	var hasStart bool
+	if strings.TrimSpace(r.StartAt) != "" {
+		parsedStart, hasStart = ParseTimestampFlexible(r.StartAt, loc)
+	}
+	if !hasStart {
+		parsedStart, hasStart = ParseTimestampFlexible(r.RemindAt, loc)
+	}
+	if !hasStart {
+		return time.Time{}, time.Time{}, false, false
+	}
+
+	startTime = parsedStart.In(loc)
+	endTime = startTime
+	if strings.TrimSpace(r.EndAt) != "" {
+		if parsedEnd, hasEnd := ParseTimestampFlexible(r.EndAt, loc); hasEnd {
+			et := parsedEnd.In(loc)
+			if et.After(startTime) {
+				endTime = et
+				isTimeRange = true
+			}
+		}
+	}
+	return startTime, endTime, isTimeRange, true
+}
+
+func enumerateSpanDates(startTime, endTime time.Time, maxDays int) []string {
+	if maxDays <= 0 {
+		maxDays = 366
+	}
+	sDate, err1 := time.Parse("2006-01-02", startTime.Format("2006-01-02"))
+	eDate, err2 := time.Parse("2006-01-02", endTime.Format("2006-01-02"))
+	if err1 != nil || err2 != nil {
+		return nil
+	}
+	if eDate.Before(sDate) {
+		eDate = sDate
+	}
+	out := make([]string, 0, 4)
+	for cur := sDate; !cur.After(eDate) && len(out) < maxDays; cur = cur.AddDate(0, 0, 1) {
+		out = append(out, cur.Format("2006-01-02"))
+	}
+	return out
+}
+
 func indexReminderDates(tx *sql.Tx, note *Note, loc *time.Location) error {
 	if _, err := tx.Exec(`DELETE FROM reminder_dates WHERE note_id = ?`, note.ID); err != nil {
 		return err
 	}
 	for _, r := range note.Reminders {
-		t, err := time.Parse(time.RFC3339, r.RemindAt)
-		if err != nil {
+		startT, endT, _, ok := ResolveReminderSpan(r, loc)
+		if !ok {
 			continue
 		}
-		if _, err := tx.Exec(`INSERT OR IGNORE INTO reminder_dates(note_id, date_str) VALUES (?, ?)`, note.ID, t.In(loc).Format("2006-01-02")); err != nil {
-			return err
+		dates := enumerateSpanDates(startT, endT, 366)
+		if rt, hasRT := ParseTimestampFlexible(r.RemindAt, loc); hasRT {
+			rDate := rt.In(loc).Format("2006-01-02")
+			found := false
+			for _, d := range dates {
+				if d == rDate {
+					found = true
+					break
+				}
+			}
+			if !found {
+				dates = append(dates, rDate)
+			}
+		}
+		for _, ds := range dates {
+			if _, err := tx.Exec(`INSERT OR IGNORE INTO reminder_dates(note_id, date_str) VALUES (?, ?)`, note.ID, ds); err != nil {
+				return err
+			}
 		}
 	}
 	return nil
@@ -735,15 +956,16 @@ func (u *UserIndex) GetHeatmap(year int, loc *time.Location, now time.Time) (*He
 				totalNotes++
 			}
 		}
+		if !IsNoteUnlocked(n, now.In(loc), loc) {
+			continue
+		}
 		for _, r := range n.Reminders {
-			if rt, err := time.Parse(time.RFC3339, r.RemindAt); err == nil {
-				lrt := rt.In(loc)
-				if lrt.Year() == year {
-					rDateStr := lrt.Format("2006-01-02")
-					yearReminderCounts[rDateStr]++
-					if r.Status == "completed" {
-						yearCompletedCounts[rDateStr]++
-					}
+			startT, _, _, ok := ResolveReminderSpan(r, loc)
+			if ok && startT.Year() == year {
+				rDateStr := startT.Format("2006-01-02")
+				yearReminderCounts[rDateStr]++
+				if r.Status == "completed" {
+					yearCompletedCounts[rDateStr]++
 				}
 			}
 		}
@@ -941,6 +1163,760 @@ func (u *UserIndex) GetInsights(loc *time.Location, now time.Time) (*InsightsSum
 		PersonaTitle:        persona,
 		Badges:              badges,
 	}, nil
+}
+
+const lockedCapsuleOverviewPreview = "时光胶囊封印中（到达解锁时间后可见）"
+
+// GetCalendarOverview 聚合首页所需的过去已记录概览与未来待办清单
+func (u *UserIndex) GetCalendarOverview(recentDays, recentLimit, upcomingLimit int, now time.Time, loc *time.Location) (*CalendarOverviewResult, error) {
+	u.mu.RLock()
+	defer u.mu.RUnlock()
+
+	if loc == nil {
+		loc = time.Local
+	}
+	if recentDays < 1 {
+		recentDays = 7
+	}
+	if recentLimit < 1 {
+		recentLimit = 8
+	}
+	if upcomingLimit < 1 {
+		upcomingLimit = 20
+	}
+
+	nowInLoc := now.In(loc)
+	todayStr := nowInLoc.Format("2006-01-02")
+	todayDate := time.Date(nowInLoc.Year(), nowInLoc.Month(), nowInLoc.Day(), 0, 0, 0, 0, time.UTC)
+	windowStartStr := todayDate.AddDate(0, 0, -(recentDays - 1)).Format("2006-01-02")
+
+	notes, err := u.listAllMetaNotesLocked()
+	if err != nil {
+		return nil, err
+	}
+
+	type noteWithTime struct {
+		note      *Note
+		createdAt time.Time
+		hasTime   bool
+		dateStr   string
+		unlocked  bool
+	}
+	type reminderWithTime struct {
+		item     OverviewReminderItem
+		remindAt time.Time
+	}
+
+	parsedNotes := make([]noteWithTime, 0, len(notes))
+	activeDays := make(map[string]bool)
+	notesLast7d := 0
+	completedTodosLast7d := 0
+	pendingTotal := 0
+	overdueCount := 0
+	upcomingCandidates := make([]reminderWithTime, 0)
+
+	for _, n := range notes {
+		ct, hasCT := ParseTimestampFlexible(n.CreatedAt, loc)
+		var ctInLoc time.Time
+		noteDateStr := ""
+		if hasCT {
+			ctInLoc = ct.In(loc)
+			noteDateStr = ctInLoc.Format("2006-01-02")
+		}
+
+		unlocked := IsNoteUnlocked(n, nowInLoc, loc)
+
+		if hasCT && noteDateStr >= windowStartStr && noteDateStr <= todayStr {
+			notesLast7d++
+			activeDays[noteDateStr] = true
+		}
+
+		parsedNotes = append(parsedNotes, noteWithTime{
+			note:      n,
+			createdAt: ctInLoc,
+			hasTime:   hasCT,
+			dateStr:   noteDateStr,
+			unlocked:  unlocked,
+		})
+
+		if !unlocked {
+			continue
+		}
+
+		cleanTags := cleanNonEmptyStrings(n.Tags)
+		notePreview := buildNotePreview(n, 72)
+
+		for _, r := range n.Reminders {
+			startT, endT, isRange, ok := ResolveReminderSpan(r, loc)
+			if !ok {
+				continue
+			}
+			rtInLoc := startT
+			if parsedRT, hasRT := ParseTimestampFlexible(r.RemindAt, loc); hasRT {
+				rtInLoc = parsedRT.In(loc)
+			}
+			rDateStr := startT.Format("2006-01-02")
+
+			if r.Status == "completed" && rDateStr >= windowStartStr && rDateStr <= todayStr {
+				completedTodosLast7d++
+			}
+			if r.Status == "pending" {
+				pendingTotal++
+				overdueRef := rtInLoc
+				if isRange {
+					overdueRef = endT
+				}
+				isOverdue := overdueRef.Before(nowInLoc)
+				if isOverdue {
+					overdueCount++
+				}
+				startOut := ""
+				endOut := ""
+				if strings.TrimSpace(r.StartAt) != "" || isRange {
+					startOut = startT.Format(time.RFC3339)
+				}
+				if isRange {
+					endOut = endT.Format(time.RFC3339)
+				}
+				upcomingCandidates = append(upcomingCandidates, reminderWithTime{
+					item: OverviewReminderItem{
+						NoteID:      n.ID,
+						RemID:       r.ID,
+						Title:       r.Title,
+						RemindAt:    rtInLoc.Format(time.RFC3339),
+						StartAt:     startOut,
+						EndAt:       endOut,
+						Date:        rDateStr,
+						IsOverdue:   isOverdue,
+						Tags:        cleanTags,
+						NotePreview: notePreview,
+					},
+					remindAt: startT,
+				})
+			}
+		}
+	}
+
+	sort.SliceStable(parsedNotes, func(i, j int) bool {
+		if parsedNotes[i].hasTime != parsedNotes[j].hasTime {
+			return parsedNotes[i].hasTime
+		}
+		if parsedNotes[i].hasTime && !parsedNotes[i].createdAt.Equal(parsedNotes[j].createdAt) {
+			return parsedNotes[i].createdAt.After(parsedNotes[j].createdAt)
+		}
+		return parsedNotes[i].note.ID > parsedNotes[j].note.ID
+	})
+
+	recentCap := minInt(recentLimit, len(parsedNotes))
+	recentNotes := make([]OverviewNoteItem, 0, recentCap)
+	for i := 0; i < recentCap; i++ {
+		entry := parsedNotes[i]
+		n := entry.note
+		createdAtOut := n.CreatedAt
+		if entry.hasTime {
+			createdAtOut = entry.createdAt.Format(time.RFC3339)
+		}
+		if !entry.unlocked {
+			recentNotes = append(recentNotes, OverviewNoteItem{
+				ID:                      n.ID,
+				Date:                    entry.dateStr,
+				CreatedAt:               createdAtOut,
+				Preview:                 lockedCapsuleOverviewPreview,
+				Tags:                    []string{},
+				Mood:                    "",
+				IsLockedCapsule:         true,
+				CompletedRemindersCount: 0,
+				PendingRemindersCount:   0,
+			})
+			continue
+		}
+
+		completedCount := 0
+		pendingCount := 0
+		for _, r := range n.Reminders {
+			switch r.Status {
+			case "completed":
+				completedCount++
+			case "pending":
+				pendingCount++
+			}
+		}
+
+		recentNotes = append(recentNotes, OverviewNoteItem{
+			ID:                      n.ID,
+			Date:                    entry.dateStr,
+			CreatedAt:               createdAtOut,
+			Preview:                 buildNotePreview(n, 100),
+			Tags:                    cleanNonEmptyStrings(n.Tags),
+			Mood:                    strings.TrimSpace(n.Mood),
+			IsLockedCapsule:         false,
+			CompletedRemindersCount: completedCount,
+			PendingRemindersCount:   pendingCount,
+		})
+	}
+
+	sort.SliceStable(upcomingCandidates, func(i, j int) bool {
+		if !upcomingCandidates[i].remindAt.Equal(upcomingCandidates[j].remindAt) {
+			return upcomingCandidates[i].remindAt.Before(upcomingCandidates[j].remindAt)
+		}
+		if upcomingCandidates[i].item.NoteID != upcomingCandidates[j].item.NoteID {
+			return upcomingCandidates[i].item.NoteID < upcomingCandidates[j].item.NoteID
+		}
+		return upcomingCandidates[i].item.RemID < upcomingCandidates[j].item.RemID
+	})
+
+	upcomingCap := minInt(upcomingLimit, len(upcomingCandidates))
+	upcomingReminders := make([]OverviewReminderItem, 0, upcomingCap)
+	for i := 0; i < upcomingCap; i++ {
+		upcomingReminders = append(upcomingReminders, upcomingCandidates[i].item)
+	}
+
+	return &CalendarOverviewResult{
+		Today:      todayStr,
+		RecentDays: recentDays,
+		PastStats: CalendarPastStats{
+			NotesLast7d:          notesLast7d,
+			ActiveDaysLast7d:     len(activeDays),
+			CompletedTodosLast7d: completedTodosLast7d,
+		},
+		RecentNotes:       recentNotes,
+		UpcomingReminders: upcomingReminders,
+		PendingTotal:      pendingTotal,
+		OverdueCount:      overdueCount,
+	}, nil
+}
+
+// GetCalendarEvents 查询大日历视图在 [startDate, endDate] 区间内的全部记事与跨天/时间段待办
+func (u *UserIndex) GetCalendarEvents(startDate, endDate string, now time.Time, loc *time.Location) (*CalendarEventsResult, error) {
+	u.mu.RLock()
+	defer u.mu.RUnlock()
+
+	if loc == nil {
+		loc = time.Local
+	}
+	nowInLoc := now.In(loc)
+
+	startUTC, err := time.Parse("2006-01-02", startDate)
+	if err != nil {
+		return nil, fmt.Errorf("无效的 start_date: %w", err)
+	}
+	endUTC, err := time.Parse("2006-01-02", endDate)
+	if err != nil {
+		return nil, fmt.Errorf("无效的 end_date: %w", err)
+	}
+	if startUTC.After(endUTC) {
+		return nil, errors.New("start_date 不能晚于 end_date")
+	}
+	spanDays := int(endUTC.Sub(startUTC).Hours()/24) + 1
+	if spanDays > 93 {
+		return nil, errors.New("日历事件查询跨度不能超过 93 天")
+	}
+
+	notes, err := u.listAllMetaNotesLocked()
+	if err != nil {
+		return nil, err
+	}
+
+	type noteEntry struct {
+		item      CalendarEventNote
+		createdAt time.Time
+	}
+	type todoEntry struct {
+		item     CalendarEventTodo
+		startAt  time.Time
+		duration time.Duration
+	}
+
+	noteEntries := make([]noteEntry, 0)
+	todoEntries := make([]todoEntry, 0)
+
+	for _, n := range notes {
+		unlocked := IsNoteUnlocked(n, nowInLoc, loc)
+
+		if ct, hasCT := ParseTimestampFlexible(n.CreatedAt, loc); hasCT {
+			ctInLoc := ct.In(loc)
+			ds := ctInLoc.Format("2006-01-02")
+			if ds >= startDate && ds <= endDate {
+				if !unlocked {
+					noteEntries = append(noteEntries, noteEntry{
+						item: CalendarEventNote{
+							ID:              n.ID,
+							Date:            ds,
+							CreatedAt:       ctInLoc.Format(time.RFC3339),
+							Preview:         lockedCapsuleOverviewPreview,
+							Tags:            []string{},
+							Mood:            "",
+							IsLockedCapsule: true,
+						},
+						createdAt: ctInLoc,
+					})
+				} else {
+					pendingCnt := 0
+					completedCnt := 0
+					for _, r := range n.Reminders {
+						switch r.Status {
+						case "pending":
+							pendingCnt++
+						case "completed":
+							completedCnt++
+						}
+					}
+					noteEntries = append(noteEntries, noteEntry{
+						item: CalendarEventNote{
+							ID:              n.ID,
+							Date:            ds,
+							CreatedAt:       ctInLoc.Format(time.RFC3339),
+							Preview:         buildNotePreview(n, 90),
+							Tags:            cleanNonEmptyStrings(n.Tags),
+							Mood:            strings.TrimSpace(n.Mood),
+							IsLockedCapsule: false,
+							PendingTodos:    pendingCnt,
+							CompletedTodos:  completedCnt,
+						},
+						createdAt: ctInLoc,
+					})
+				}
+			}
+		}
+
+		if !unlocked {
+			continue
+		}
+
+		cleanTags := cleanNonEmptyStrings(n.Tags)
+		notePreview := buildNotePreview(n, 72)
+
+		for _, r := range n.Reminders {
+			startT, endT, isRange, ok := ResolveReminderSpan(r, loc)
+			if !ok {
+				continue
+			}
+			rStartDate := startT.Format("2006-01-02")
+			rEndDate := endT.Format("2006-01-02")
+			if rEndDate < startDate || rStartDate > endDate {
+				continue
+			}
+
+			remindOut := startT.Format(time.RFC3339)
+			if parsedRT, hasRT := ParseTimestampFlexible(r.RemindAt, loc); hasRT {
+				remindOut = parsedRT.In(loc).Format(time.RFC3339)
+			}
+			endOut := ""
+			if isRange {
+				endOut = endT.Format(time.RFC3339)
+			}
+
+			isMultiDay := rEndDate > rStartDate
+			overdueRef := endT
+			isOverdue := r.Status == "pending" && overdueRef.Before(nowInLoc)
+
+			todoEntries = append(todoEntries, todoEntry{
+				item: CalendarEventTodo{
+					NoteID:      n.ID,
+					RemID:       r.ID,
+					Title:       r.Title,
+					RemindAt:    remindOut,
+					StartAt:     startT.Format(time.RFC3339),
+					EndAt:       endOut,
+					StartDate:   rStartDate,
+					EndDate:     rEndDate,
+					IsMultiDay:  isMultiDay,
+					IsTimeRange: isRange,
+					Status:      r.Status,
+					IsOverdue:   isOverdue,
+					Reason:      strings.TrimSpace(r.Reason),
+					Tags:        cleanTags,
+					NotePreview: notePreview,
+				},
+				startAt:  startT,
+				duration: endT.Sub(startT),
+			})
+		}
+	}
+
+	sort.SliceStable(noteEntries, func(i, j int) bool {
+		if !noteEntries[i].createdAt.Equal(noteEntries[j].createdAt) {
+			return noteEntries[i].createdAt.Before(noteEntries[j].createdAt)
+		}
+		return noteEntries[i].item.ID < noteEntries[j].item.ID
+	})
+
+	sort.SliceStable(todoEntries, func(i, j int) bool {
+		if todoEntries[i].item.IsMultiDay != todoEntries[j].item.IsMultiDay {
+			return todoEntries[i].item.IsMultiDay
+		}
+		if !todoEntries[i].startAt.Equal(todoEntries[j].startAt) {
+			return todoEntries[i].startAt.Before(todoEntries[j].startAt)
+		}
+		if todoEntries[i].duration != todoEntries[j].duration {
+			return todoEntries[i].duration > todoEntries[j].duration
+		}
+		if todoEntries[i].item.NoteID != todoEntries[j].item.NoteID {
+			return todoEntries[i].item.NoteID < todoEntries[j].item.NoteID
+		}
+		return todoEntries[i].item.RemID < todoEntries[j].item.RemID
+	})
+
+	resNotes := make([]CalendarEventNote, 0, len(noteEntries))
+	for _, e := range noteEntries {
+		resNotes = append(resNotes, e.item)
+	}
+	resTodos := make([]CalendarEventTodo, 0, len(todoEntries))
+	for _, e := range todoEntries {
+		resTodos = append(resTodos, e.item)
+	}
+
+	return &CalendarEventsResult{
+		StartDate: startDate,
+		EndDate:   endDate,
+		Notes:     resNotes,
+		Todos:     resTodos,
+	}, nil
+}
+
+// GetDateAnalytics 聚合指定日期闭区间 [startDate, endDate] 内的多维统计分析
+func (u *UserIndex) GetDateAnalytics(startDate, endDate string, now time.Time, loc *time.Location) (*DateAnalyticsResult, error) {
+	u.mu.RLock()
+	defer u.mu.RUnlock()
+
+	if loc == nil {
+		loc = time.Local
+	}
+	nowInLoc := now.In(loc)
+
+	startUTC, err := time.Parse("2006-01-02", startDate)
+	if err != nil {
+		return nil, fmt.Errorf("无效的 start_date: %w", err)
+	}
+	endUTC, err := time.Parse("2006-01-02", endDate)
+	if err != nil {
+		return nil, fmt.Errorf("无效的 end_date: %w", err)
+	}
+	if startUTC.After(endUTC) {
+		return nil, errors.New("start_date 不能晚于 end_date")
+	}
+
+	spanDays := int(endUTC.Sub(startUTC).Hours()/24) + 1
+	if spanDays > 366 {
+		return nil, errors.New("分析区间跨度不能超过 366 天")
+	}
+
+	notes, err := u.listAllMetaNotesLocked()
+	if err != nil {
+		return nil, err
+	}
+
+	type dayAcc struct {
+		point      DailyAnalyticsPoint
+		tagCounts  map[string]int
+		hourCounts [24]int
+	}
+
+	dayBuckets := make(map[string]*dayAcc, spanDays)
+	orderedDates := make([]string, 0, spanDays)
+	for cur := startUTC; !cur.After(endUTC); cur = cur.AddDate(0, 0, 1) {
+		ds := cur.Format("2006-01-02")
+		orderedDates = append(orderedDates, ds)
+		dayBuckets[ds] = &dayAcc{
+			point: DailyAnalyticsPoint{
+				Date:     ds,
+				Weekday:  int(cur.Weekday()),
+				Moods:    map[string]int{},
+				TopTags:  []TagCount{},
+				PeakHour: -1,
+			},
+			tagCounts: make(map[string]int),
+		}
+	}
+
+	var weekdayBuckets [7]WeekdayAnalyticsItem
+	weekdayLabels := [7]string{"周日", "周一", "周二", "周三", "周四", "周五", "周六"}
+	for w := 0; w < 7; w++ {
+		weekdayBuckets[w] = WeekdayAnalyticsItem{
+			Weekday: w,
+			Label:   weekdayLabels[w],
+		}
+	}
+
+	activeDates := make(map[string]bool)
+	moodCounts := make(map[string]int)
+	tagCounts := make(map[string]int)
+	var hourCounts [24]int
+
+	totalNotes := 0
+	totalWords := 0
+	remindersTotal := 0
+	remindersCompleted := 0
+	remindersPending := 0
+	remindersCancelled := 0
+	capsuleCount := 0
+
+	for _, n := range notes {
+		unlocked := IsNoteUnlocked(n, nowInLoc, loc)
+
+		if ct, ok := ParseTimestampFlexible(n.CreatedAt, loc); ok {
+			lt := ct.In(loc)
+			ds := lt.Format("2006-01-02")
+			if ds >= startDate && ds <= endDate {
+				totalNotes++
+				activeDates[ds] = true
+				hr := lt.Hour()
+				hourCounts[hr]++
+
+				day := dayBuckets[ds]
+				day.point.NotesCount++
+				day.hourCounts[hr]++
+
+				wd := int(lt.Weekday())
+				weekdayBuckets[wd].NotesCount++
+
+				if strings.TrimSpace(n.UnlockAt) != "" {
+					capsuleCount++
+				}
+
+				if unlocked {
+					wc := countNonSpaceRunes(n)
+					totalWords += wc
+					day.point.WordsCount += wc
+					weekdayBuckets[wd].WordsCount += wc
+
+					if m := strings.TrimSpace(n.Mood); m != "" {
+						moodCounts[m]++
+						day.point.Moods[m]++
+					}
+					for _, rawTag := range n.Tags {
+						if t := strings.TrimSpace(rawTag); t != "" {
+							tagCounts[t]++
+							day.tagCounts[t]++
+						}
+					}
+				}
+			}
+		}
+
+		if !unlocked {
+			continue
+		}
+
+		for _, r := range n.Reminders {
+			startT, _, _, ok := ResolveReminderSpan(r, loc)
+			if !ok {
+				continue
+			}
+			rds := startT.Format("2006-01-02")
+			if rds < startDate || rds > endDate {
+				continue
+			}
+
+			day := dayBuckets[rds]
+			remindersTotal++
+			day.point.RemindersTotal++
+
+			switch r.Status {
+			case "completed":
+				remindersCompleted++
+				day.point.RemindersCompleted++
+				weekdayBuckets[int(startT.Weekday())].RemindersCompleted++
+			case "pending":
+				remindersPending++
+				day.point.RemindersPending++
+			case "cancelled":
+				remindersCancelled++
+				day.point.RemindersCancelled++
+			}
+		}
+	}
+
+	dailySeries := make([]DailyAnalyticsPoint, 0, len(orderedDates))
+	for _, ds := range orderedDates {
+		acc := dayBuckets[ds]
+		acc.point.TopTags = sortTagCounts(acc.tagCounts, 5)
+		acc.point.PeakHour = computePeakHour(acc.hourCounts, acc.point.NotesCount)
+		dailySeries = append(dailySeries, acc.point)
+	}
+
+	weekdayOrder := [7]int{1, 2, 3, 4, 5, 6, 0}
+	weekdayDistribution := make([]WeekdayAnalyticsItem, 0, 7)
+	for _, w := range weekdayOrder {
+		weekdayDistribution = append(weekdayDistribution, weekdayBuckets[w])
+	}
+
+	moodDistribution := make([]MoodAnalyticsItem, 0, len(moodCounts))
+	for m, c := range moodCounts {
+		moodDistribution = append(moodDistribution, MoodAnalyticsItem{Mood: m, Count: c})
+	}
+	sort.Slice(moodDistribution, func(i, j int) bool {
+		if moodDistribution[i].Count != moodDistribution[j].Count {
+			return moodDistribution[i].Count > moodDistribution[j].Count
+		}
+		return moodDistribution[i].Mood < moodDistribution[j].Mood
+	})
+
+	tagDistribution := sortTagCounts(tagCounts, 20)
+
+	activeDays := len(activeDates)
+	activityRate := 0.0
+	if spanDays > 0 {
+		activityRate = math.Round(float64(activeDays)*1000/float64(spanDays)) / 10
+	}
+	avgNotesPerActiveDay := 0.0
+	if activeDays > 0 {
+		avgNotesPerActiveDay = math.Round(float64(totalNotes)*10/float64(activeDays)) / 10
+	}
+	avgWordsPerNote := 0
+	if totalNotes > 0 {
+		avgWordsPerNote = int(math.Round(float64(totalWords) / float64(totalNotes)))
+	}
+	completionRate := 0.0
+	if remindersTotal > 0 {
+		completionRate = math.Round(float64(remindersCompleted)*1000/float64(remindersTotal)) / 10
+	}
+
+	return &DateAnalyticsResult{
+		StartDate: startDate,
+		EndDate:   endDate,
+		SpanDays:  spanDays,
+		Summary: DateAnalyticsSummary{
+			TotalNotes:           totalNotes,
+			ActiveDays:           activeDays,
+			ActivityRate:         activityRate,
+			AvgNotesPerActiveDay: avgNotesPerActiveDay,
+			TotalWords:           totalWords,
+			AvgWordsPerNote:      avgWordsPerNote,
+			RemindersTotal:       remindersTotal,
+			RemindersCompleted:   remindersCompleted,
+			RemindersPending:     remindersPending,
+			RemindersCancelled:   remindersCancelled,
+			CompletionRate:       completionRate,
+			CapsuleCount:         capsuleCount,
+			PeakHour:             computePeakHour(hourCounts, totalNotes),
+		},
+		DailySeries:         dailySeries,
+		WeekdayDistribution: weekdayDistribution,
+		MoodDistribution:    moodDistribution,
+		TagDistribution:     tagDistribution,
+	}, nil
+}
+
+func computePeakHour(hourCounts [24]int, totalNotes int) int {
+	if totalNotes <= 0 {
+		return -1
+	}
+	peakHour := -1
+	maxCount := -1
+	for h := 0; h < 24; h++ {
+		if hourCounts[h] > maxCount {
+			maxCount = hourCounts[h]
+			peakHour = h
+		}
+	}
+	return peakHour
+}
+
+func sortTagCounts(counts map[string]int, limit int) []TagCount {
+	if len(counts) == 0 {
+		return []TagCount{}
+	}
+	res := make([]TagCount, 0, len(counts))
+	for t, c := range counts {
+		res = append(res, TagCount{Tag: t, Count: c})
+	}
+	sort.Slice(res, func(i, j int) bool {
+		if res[i].Count != res[j].Count {
+			return res[i].Count > res[j].Count
+		}
+		return res[i].Tag < res[j].Tag
+	})
+	if limit > 0 && len(res) > limit {
+		res = res[:limit]
+	}
+	return res
+}
+
+func countNonSpaceRunes(n *Note) int {
+	if n == nil {
+		return 0
+	}
+	content := strings.TrimSpace(n.PolishedContent)
+	if content == "" {
+		content = strings.TrimSpace(n.RawContent)
+	}
+	count := 0
+	for _, r := range content {
+		if !unicode.IsSpace(r) {
+			count++
+		}
+	}
+	return count
+}
+
+func cleanNonEmptyStrings(items []string) []string {
+	out := make([]string, 0, len(items))
+	for _, item := range items {
+		if trimmed := strings.TrimSpace(item); trimmed != "" {
+			out = append(out, trimmed)
+		}
+	}
+	return out
+}
+
+var (
+	reMdImage       = regexp.MustCompile(`!\[([^\]]*)\]\([^)]+\)`)
+	reMdLink        = regexp.MustCompile(`\[([^\]]+)\]\([^)]+\)`)
+	reMdHeading     = regexp.MustCompile(`(?m)^\s*#{1,6}\s+`)
+	reMdBlockquote  = regexp.MustCompile(`(?m)^\s*>\s?`)
+	reMdTaskList    = regexp.MustCompile(`(?m)^\s*[-*+]\s+\[[ xX]\]\s+`)
+	reMdBulletList  = regexp.MustCompile(`(?m)^\s*[-*+]\s+`)
+	reMdOrderedList = regexp.MustCompile(`(?m)^\s*\d+\.\s+`)
+	reMdCodeFence   = regexp.MustCompile("(?m)^\\s*```[^\\n]*$")
+	reMdBoldItalic  = regexp.MustCompile(`\*\*([^*]+)\*\*|__([^_]+)__|~~([^~]+)~~`)
+	reMdInlineCode  = regexp.MustCompile("`([^`]+)`")
+)
+
+func stripMarkdownForPreview(raw string) string {
+	s := strings.ReplaceAll(raw, "\r\n", "\n")
+	s = reMdCodeFence.ReplaceAllString(s, " ")
+	s = reMdImage.ReplaceAllString(s, "$1")
+	s = reMdLink.ReplaceAllString(s, "$1")
+	s = reMdHeading.ReplaceAllString(s, "")
+	s = reMdBlockquote.ReplaceAllString(s, "")
+	s = reMdTaskList.ReplaceAllString(s, "")
+	s = reMdBulletList.ReplaceAllString(s, "")
+	s = reMdOrderedList.ReplaceAllString(s, "")
+	s = reMdBoldItalic.ReplaceAllStringFunc(s, func(m string) string {
+		if len(m) >= 4 {
+			return m[2 : len(m)-2]
+		}
+		return m
+	})
+	s = reMdInlineCode.ReplaceAllString(s, "$1")
+	s = strings.ReplaceAll(s, "*", "")
+	return strings.Join(strings.Fields(s), " ")
+}
+
+func buildNotePreview(n *Note, maxRunes int) string {
+	if n == nil {
+		return ""
+	}
+	content := strings.TrimSpace(n.PolishedContent)
+	if content == "" {
+		content = strings.TrimSpace(n.RawContent)
+	}
+	if content == "" {
+		return ""
+	}
+	normalized := stripMarkdownForPreview(content)
+	if normalized == "" {
+		normalized = strings.Join(strings.Fields(content), " ")
+	}
+	if maxRunes <= 0 {
+		return normalized
+	}
+	runes := []rune(normalized)
+	if len(runes) <= maxRunes {
+		return normalized
+	}
+	return string(runes[:maxRunes]) + "..."
 }
 
 func heatmapLevel(count int) int {

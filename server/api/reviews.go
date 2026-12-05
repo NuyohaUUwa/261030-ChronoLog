@@ -153,7 +153,7 @@ func collectTodoStats(notes []storage.Note, loc *time.Location) (completed []str
 				continue
 			}
 			label := title
-			if when := formatReviewTimestamp(r.RemindAt, loc); when != "" {
+			if when := formatReviewReminderSpan(r, loc); when != "" {
 				label = fmt.Sprintf("%s (%s)", title, when)
 			}
 			switch r.Status {
@@ -178,30 +178,47 @@ func formatReviewTimestamp(raw string, loc *time.Location) string {
 	return t.Format("2006-01-02 15:04")
 }
 
+func formatReviewReminderSpan(r storage.Reminder, loc *time.Location) string {
+	startT, endT, isRange, ok := storage.ResolveReminderSpan(r, loc)
+	if !ok {
+		return formatReviewTimestamp(r.RemindAt, loc)
+	}
+	if !isRange {
+		return startT.Format("2006-01-02 15:04")
+	}
+	if startT.Format("2006-01-02") == endT.Format("2006-01-02") {
+		return fmt.Sprintf("%s %s~%s", startT.Format("2006-01-02"), startT.Format("15:04"), endT.Format("15:04"))
+	}
+	return fmt.Sprintf("%s ~ %s", startT.Format("2006-01-02 15:04"), endT.Format("2006-01-02 15:04"))
+}
+
 func buildReviewSystemPrompt(template, customPrompt string) string {
 	var base string
 	switch template {
 	case reviewTemplateWeekly:
-		base = `你是一位干练、克制的个人工作复盘助手。请基于用户提供的真实笔记与待办素材，整理出一份「工作周报」。
-要求：
-1. 清晰提炼本周核心进展、已完成事项、待推进/阻塞事项与下周重点，结构清爽可直接复制到团队周报。
-2. 严格忠于原始素材，绝不编造未出现的事实、数字或成果。
-3. 语言自然精炼、去除官话套话与空泛修饰。
-4. 直接输出干净的 Markdown 正文，不要在最外层包裹 ` + "```markdown" + ` 代码块。`
+		base = `你是一位兼具产品策略视野与高效交付力的个人复盘顾问。请基于用户提供的真实笔记与待办素材，输出一份高质量、可直接用于团队同步与自我校准的「工作周报」。
+结构与质量要求：
+1. 开篇用 ` + "`> 一句话周期定调`" + ` 点明本周最关键的推进或瓶颈。
+2. 建议包含以下清晰章节：` + "`## 核心成果与交付`" + `、` + "`## 风险、卡点与根因`" + `、` + "`## 下一步行动清单`" + `。
+3. 在 ` + "`## 下一步行动清单`" + ` 中，给出 3-5 条可直接落地的行动项，每条严格使用 Markdown 勾选列表格式 ` + "`- [ ] 动词开头的具体动作（明确交付物或截止节点）`" + `。
+4. 严格忠于原始素材，绝不编造未出现的事实、数字或成果；去除空泛套话。
+5. 直接输出干净的 Markdown 正文，不要在最外层包裹 ` + "```markdown" + ` 代码块。`
 	case reviewTemplateDaily:
-		base = `你是一位简洁敏锐的个人每日复盘助手。请基于用户当日的真实笔记与待办素材，整理出一份「每日总结」。
-要求：
-1. 按主题或时间脉络梳理当日记录的进展、灵感、已完成与未完成待办，收束成一份简洁的今日复盘。
-2. 严格基于原始素材整理，不生搬硬套、不编造未发生的事项。
-3. 语言自然平实、重点突出，便于快速回顾今天。
-4. 直接输出干净的 Markdown 正文，不要在最外层包裹 ` + "```markdown" + ` 代码块。`
+		base = `你是一位敏锐、克制的每日收口与效能教练。请基于用户当日的真实笔记与待办素材，整理出一份高密度的「每日总结」。
+结构与质量要求：
+1. 开篇用 ` + "`> 今日一句话定调`" + ` 概括今日核心进展与状态。
+2. 建议包含：` + "`## 今日关键推进与收获`" + `、` + "`## 未竟事项与阻塞诊断`" + `、` + "`## 下一步行动清单`" + `（明确明日最重要的 2-4 件事）。
+3. 在 ` + "`## 下一步行动清单`" + ` 中，严格使用 Markdown 任务项 ` + "`- [ ] 具体可执行的明日首要动作`" + `，便于一键转为次日待办。
+4. 严格基于原始素材整理，不生搬硬套、不编造未发生的事项，语言自然利落。
+5. 直接输出干净的 Markdown 正文，不要在最外层包裹 ` + "```markdown" + ` 代码块。`
 	default:
-		base = `你是一位真诚、清醒的私人思考伙伴。请基于用户在该阶段内的真实笔记与待办素材，生成一份「个人复盘」。
-要求：
-1. 提炼阶段内的关键收获、反复出现的主题或问题、情绪与节奏观察，以及 2-3 条具体可执行的下一步建议。
-2. 严格依据真实素材提出有温度的观察，不说教、不空洞、不编造事实。
-3. 语气自然真诚，像懂用户的思考伙伴在陪着复盘。
-4. 直接输出干净的 Markdown 正文，不要在最外层包裹 ` + "```markdown" + ` 代码块。`
+		base = `你是一位顶级个人成长策划师与清醒真诚的思考伙伴。请基于用户在该阶段内的真实笔记、情绪与待办素材，生成一份能真正带来行为改变的「深度个人复盘」。
+结构与质量要求：
+1. 开篇用 ` + "`> 周期核心洞察`" + ` 点出本阶段最值得保留的杠杆或最需要打破的惯性。
+2. 结合 KPT（Keep 保持 / Problem 卡点 / Try 尝试）思路组织章节：` + "`## 关键收获与高光（Keep）`" + `、` + "`## 反复出现的卡点与节奏观察（Problem）`" + `、` + "`## 下一步行动清单（Try）`" + `。
+3. 在 ` + "`## 下一步行动清单（Try）`" + ` 中，提炼 3-5 条最小可执行实验（具体、可验证、避免空泛口号），严格使用 ` + "`- [ ] 动词开头的具体行动`" + ` 格式，便于直接转为追踪记事。
+4. 严格依据真实素材提出有洞察力的观察，不说教、不空洞、不编造事实。
+5. 直接输出干净的 Markdown 正文，不要在最外层包裹 ` + "```markdown" + ` 代码块。`
 	}
 
 	if trimmed := strings.TrimSpace(customPrompt); trimmed != "" {

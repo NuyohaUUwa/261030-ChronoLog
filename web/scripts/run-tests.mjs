@@ -11,8 +11,11 @@ const webRoot = path.resolve(__dirname, '..');
 const testEntries = [
   path.join(webRoot, 'src/utils/offlineCache.test.ts'),
   path.join(webRoot, 'src/utils/markdown.test.ts'),
+  path.join(webRoot, 'src/utils/calendarLayout.test.ts'),
   path.join(webRoot, 'src/stores/notes.test.ts'),
+  path.join(webRoot, 'src/stores/calendar.test.ts'),
   path.join(webRoot, 'src/stores/ui.test.ts'),
+  path.join(webRoot, 'src/views/refactorContract.test.ts'),
 ];
 
 const stubVueAndRouterPlugin = {

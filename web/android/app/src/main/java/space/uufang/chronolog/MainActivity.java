@@ -168,20 +168,24 @@ public class MainActivity extends BridgeActivity {
     }
 
     private String sanitizeShareFileName(String rawFileName) {
+        return sanitizeFileNameWithExt(rawFileName, ".png", "chronolog-card.png");
+    }
+
+    private String sanitizeFileNameWithExt(String rawFileName, String ext, String fallback) {
         String candidate = rawFileName == null ? "" : rawFileName.trim();
-        candidate = candidate.replaceAll("[^a-zA-Z0-9._-]", "_");
+        candidate = candidate.replaceAll("[^a-zA-Z0-9._\\-\\u4e00-\\u9fa5]", "_");
         while (candidate.startsWith(".")) {
             candidate = candidate.substring(1);
         }
         candidate = candidate.replaceAll("\\.{2,}", ".");
-        if (candidate.isEmpty() || ".png".equalsIgnoreCase(candidate)) {
-            return "chronolog-card.png";
+        if (candidate.isEmpty() || ext.equalsIgnoreCase(candidate)) {
+            return fallback;
         }
-        if (!candidate.toLowerCase(Locale.ROOT).endsWith(".png")) {
-            candidate = candidate + ".png";
+        if (!candidate.toLowerCase(Locale.ROOT).endsWith(ext)) {
+            candidate = candidate + ext;
         }
         if (candidate.length() > 80) {
-            candidate = candidate.substring(0, 76) + ".png";
+            candidate = candidate.substring(0, 80 - ext.length()) + ext;
         }
         return candidate;
     }
@@ -469,7 +473,7 @@ public class MainActivity extends BridgeActivity {
             } catch (Exception e) {
                 Log.w(TAG, "Failed to read package versionName", e);
             }
-            return "1.1.0";
+            return "1.2.0";
         }
 
         @JavascriptInterface
@@ -531,6 +535,60 @@ public class MainActivity extends BridgeActivity {
                 return true;
             } catch (Exception e) {
                 Log.w(TAG, "sharePngDataUrl failed", e);
+                return false;
+            }
+        }
+
+        @JavascriptInterface
+        public boolean shareMarkdownFile(String content, String fileName) {
+            if (TextUtils.isEmpty(content)) {
+                return false;
+            }
+            try {
+                byte[] bytes = content.getBytes(java.nio.charset.StandardCharsets.UTF_8);
+                if (bytes.length == 0 || bytes.length > 2 * 1024 * 1024) {
+                    return false;
+                }
+                String safeName = sanitizeFileNameWithExt(fileName, ".md", "chronolog-review.md");
+                File sharedDir = new File(getCacheDir(), "shared");
+                if (!sharedDir.isDirectory() && !sharedDir.mkdirs()) {
+                    return false;
+                }
+                File outFile = new File(sharedDir, safeName);
+                try (FileOutputStream fos = new FileOutputStream(outFile, false)) {
+                    fos.write(bytes);
+                    fos.flush();
+                }
+
+                Uri contentUri = FileProvider.getUriForFile(
+                    MainActivity.this,
+                    getPackageName() + ".fileprovider",
+                    outFile
+                );
+
+                Intent shareIntent = new Intent(Intent.ACTION_SEND);
+                shareIntent.setType("text/markdown");
+                shareIntent.putExtra(Intent.EXTRA_STREAM, contentUri);
+                shareIntent.putExtra(Intent.EXTRA_SUBJECT, safeName);
+                shareIntent.setClipData(ClipData.newRawUri("ChronoLog Review", contentUri));
+                shareIntent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+
+                Intent chooser = Intent.createChooser(shareIntent, "导出或分享复盘 Markdown");
+                chooser.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+
+                runOnUiThread(() -> {
+                    if (isFinishing() || isDestroyed()) {
+                        return;
+                    }
+                    try {
+                        startActivity(chooser);
+                    } catch (Exception e) {
+                        Log.w(TAG, "Failed to start markdown share chooser", e);
+                    }
+                });
+                return true;
+            } catch (Exception e) {
+                Log.w(TAG, "shareMarkdownFile failed", e);
                 return false;
             }
         }

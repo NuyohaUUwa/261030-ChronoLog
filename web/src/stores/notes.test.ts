@@ -89,6 +89,8 @@ let origCompleteReminder: typeof api.completeReminder;
 let origCancelReminder: typeof api.cancelReminder;
 let origReopenReminder: typeof api.reopenReminder;
 let origGetCalendarSummary: typeof api.getCalendarSummary;
+let origGetCalendarOverview: typeof api.getCalendarOverview;
+let origGetCalendarAnalytics: typeof api.getCalendarAnalytics;
 let origGetTags: typeof api.getTags;
 let origGetHeatmap: typeof api.getHeatmap;
 let origGetMe: typeof api.getMe;
@@ -118,6 +120,8 @@ describe('notes/auth/calendar stores & client isolation', () => {
     origCancelReminder = api.cancelReminder;
     origReopenReminder = api.reopenReminder;
     origGetCalendarSummary = api.getCalendarSummary;
+    origGetCalendarOverview = api.getCalendarOverview;
+    origGetCalendarAnalytics = api.getCalendarAnalytics;
     origGetTags = api.getTags;
     origGetHeatmap = api.getHeatmap;
     origGetMe = api.getMe;
@@ -129,6 +133,43 @@ describe('notes/auth/calendar stores & client isolation', () => {
     origAdapter = apiClient.defaults.adapter;
 
     api.getCalendarSummary = (async () => ({ data: { active_dates: [], reminder_dates: [] } })) as unknown as typeof api.getCalendarSummary;
+    api.getCalendarOverview = (async () => ({
+      data: {
+        today: '2026-12-05',
+        recent_days: 7,
+        past_stats: { notes_last_7d: 0, active_days_last_7d: 0, completed_todos_last_7d: 0 },
+        recent_notes: [],
+        upcoming_reminders: [],
+        pending_total: 0,
+        overdue_count: 0,
+      },
+    })) as unknown as typeof api.getCalendarOverview;
+    api.getCalendarAnalytics = (async () => ({
+      data: {
+        start_date: '2026-11-06',
+        end_date: '2026-12-05',
+        span_days: 30,
+        summary: {
+          total_notes: 0,
+          active_days: 0,
+          activity_rate: 0,
+          avg_notes_per_active_day: 0,
+          total_words: 0,
+          avg_words_per_note: 0,
+          reminders_total: 0,
+          reminders_completed: 0,
+          reminders_pending: 0,
+          reminders_cancelled: 0,
+          completion_rate: 0,
+          capsule_count: 0,
+          peak_hour: -1,
+        },
+        daily_series: [],
+        weekday_distribution: [],
+        mood_distribution: [],
+        tag_distribution: [],
+      },
+    })) as unknown as typeof api.getCalendarAnalytics;
     api.getTags = (async () => ({ data: { tags: [] } })) as unknown as typeof api.getTags;
     api.getHeatmap = (async () => ({
       data: { year: 2026, days: [], total_notes: 0, active_days: 0, current_streak: 0, longest_streak: 0 },
@@ -153,6 +194,8 @@ describe('notes/auth/calendar stores & client isolation', () => {
     api.cancelReminder = origCancelReminder;
     api.reopenReminder = origReopenReminder;
     api.getCalendarSummary = origGetCalendarSummary;
+    api.getCalendarOverview = origGetCalendarOverview;
+    api.getCalendarAnalytics = origGetCalendarAnalytics;
     api.getTags = origGetTags;
     api.getHeatmap = origGetHeatmap;
     api.getMe = origGetMe;
@@ -924,5 +967,104 @@ describe('notes/auth/calendar stores & client isolation', () => {
     assert.equal(reviewsStore.isDeleting, false);
     assert.equal(reviewsStore.deletingId, '');
     assert.equal(reviewsStore.reviews.length, 0);
+  });
+
+  it('M4: createNote and reminder mutations trigger calendarStore.refreshAllLinkedStats to sync active overview/analytics', async () => {
+    const authStore = useAuthStore();
+    const notesStore = useNotesStore();
+    const calendarStore = useCalendarStore();
+    authStore.setAuthData({ token: 'tok-a', email: 'sync@example.com', is_admin: false });
+
+    let overviewCalls = 0;
+    const analyticsParams: Array<{ start_date?: string; end_date?: string } | undefined> = [];
+
+    api.getCalendarOverview = (async () => {
+      overviewCalls++;
+      return {
+        data: {
+          today: '2026-12-05',
+          recent_days: 7,
+          past_stats: {
+            notes_last_7d: overviewCalls,
+            active_days_last_7d: 1,
+            completed_todos_last_7d: overviewCalls >= 3 ? 1 : 0,
+          },
+          recent_notes: [],
+          upcoming_reminders: [],
+          pending_total: overviewCalls >= 3 ? 0 : 1,
+          overdue_count: 0,
+        },
+      };
+    }) as unknown as typeof api.getCalendarOverview;
+
+    api.getCalendarAnalytics = (async (params?: { start_date?: string; end_date?: string }) => {
+      analyticsParams.push(params);
+      return {
+        data: {
+          start_date: params?.start_date || '2026-11-06',
+          end_date: params?.end_date || '2026-12-05',
+          span_days: 7,
+          summary: {
+            total_notes: analyticsParams.length,
+            active_days: 1,
+            activity_rate: 14.3,
+            avg_notes_per_active_day: analyticsParams.length,
+            total_words: 100,
+            avg_words_per_note: 100,
+            reminders_total: 1,
+            reminders_completed: analyticsParams.length >= 3 ? 1 : 0,
+            reminders_pending: analyticsParams.length >= 3 ? 0 : 1,
+            reminders_cancelled: 0,
+            completion_rate: analyticsParams.length >= 3 ? 100 : 0,
+            capsule_count: 0,
+            peak_hour: 10,
+          },
+          daily_series: [],
+          weekday_distribution: [],
+          mood_distribution: [],
+          tag_distribution: [],
+        },
+      };
+    }) as unknown as typeof api.getCalendarAnalytics;
+
+    // 1. Activate overview & analytics on calendarStore
+    await calendarStore.fetchOverview();
+    await calendarStore.fetchAnalytics('2026-11-29', '2026-12-05');
+    assert.equal(overviewCalls, 1);
+    assert.equal(analyticsParams.length, 1);
+
+    // 2. createNote -> applyCreatedNoteResponse -> refreshAllLinkedStats + refreshNote for ready note
+    const baseNote = makeNote('created-1', { processing_status: 'ready' });
+    api.createNote = (async () => ({
+      data: { id: 'created-1', status: 'ready', deduplicated: false },
+    })) as unknown as typeof api.createNote;
+    api.getNote = (async (id: string) => ({
+      data: makeNote(id, { processing_status: 'ready', updated_at: '2026-12-05T10:30:00Z' }),
+    })) as unknown as typeof api.getNote;
+    await notesStore.createNote('今天完成了新页面设计');
+    await new Promise((r) => setTimeout(r, 15));
+    assert.equal(overviewCalls, 2);
+    assert.equal(analyticsParams.length, 2);
+    assert.deepEqual(analyticsParams[1], { start_date: '2026-11-29', end_date: '2026-12-05' });
+    assert.equal(calendarStore.overview?.past_stats.notes_last_7d, 2);
+    assert.equal(notesStore.notes[0]?.updated_at, '2026-12-05T10:30:00Z');
+
+    // 3. completeReminder -> applyReminderResult -> refreshAllLinkedStats
+    notesStore.notes = [baseNote];
+    api.completeReminder = (async (noteId: string, remId: string) => ({
+      data: {
+        message: 'ok',
+        note_id: noteId,
+        rem_id: remId,
+        updated_at: '2026-12-05T12:00:00Z',
+        reminders: [{ ...baseNote.reminders[0], status: 'completed' }],
+      },
+    })) as unknown as typeof api.completeReminder;
+    await notesStore.completeReminder('created-1', 'rem-1');
+    await new Promise((r) => setTimeout(r, 15));
+    assert.equal(overviewCalls, 3);
+    assert.equal(analyticsParams.length, 3);
+    assert.equal(calendarStore.overview?.past_stats.completed_todos_last_7d, 1);
+    assert.equal(calendarStore.analytics?.summary.reminders_completed, 1);
   });
 });

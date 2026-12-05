@@ -1,7 +1,12 @@
 import { afterEach, beforeEach, describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import DOMPurify from 'dompurify';
-import { renderSafeMarkdown } from './markdown';
+import {
+  extractActionItemsFromMarkdown,
+  renderSafeMarkdown,
+  stripLeadingDuplicateTitle,
+  stripMarkdownToPlainText,
+} from './markdown';
 
 interface MiniElement {
   tagName: string;
@@ -266,5 +271,49 @@ describe('renderSafeMarkdown (XSS, safe img & responsive table wrapper)', () => 
     assert.match(html, /rel="noopener noreferrer"/);
     assert.match(html, /<input[^>]*type="checkbox"/);
     assert.match(html, /<input[^>]*\bdisabled\b/);
+  });
+
+  it('stripMarkdownToPlainText removes headings, emphasis, lists, links and code syntax', () => {
+    const md = '### 会议行动项\n- [x] 完成 **概念完整性** 与 `api/v1` 校验\n> 详见 [设计稿](https://example.com)';
+    assert.equal(
+      stripMarkdownToPlainText(md),
+      '会议行动项 完成 概念完整性 与 api/v1 校验 详见 设计稿'
+    );
+    assert.equal(stripMarkdownToPlainText(''), '');
+  });
+
+  it('stripLeadingDuplicateTitle omits redundant leading H1 only when matching title', () => {
+    const md = '# 个人复盘 · 2026-12-01 ~ 2026-12-05\n\n## 阶段收获\n- 完成了重构';
+    assert.equal(
+      stripLeadingDuplicateTitle(md, '个人复盘 · 2026-12-01 ~ 2026-12-05'),
+      '## 阶段收获\n- 完成了重构'
+    );
+    assert.equal(
+      stripLeadingDuplicateTitle(md, '其他标题'),
+      md
+    );
+  });
+
+  it('extractActionItemsFromMarkdown extracts unchecked tasks and action-section bullets while skipping completed tasks', () => {
+    const md = [
+      '# 个人复盘',
+      '',
+      '## 核心成果',
+      '- [x] 已上线核心接口',
+      '- 完成基础单测',
+      '',
+      '## 下一步行动清单（Try）',
+      '- [ ] 优先推进：补充时间段待办单测与联调',
+      '- [ ] 周三前输出发布检查单',
+      '1. 每天晚间 21:30 做 5 分钟当日收口',
+    ].join('\n');
+
+    const items = extractActionItemsFromMarkdown(md);
+    assert.equal(items.length, 3);
+    assert.equal(items[0].text, '补充时间段待办单测与联调');
+    assert.equal(items[0].source, 'checkbox');
+    assert.equal(items[1].text, '周三前输出发布检查单');
+    assert.equal(items[2].text, '每天晚间 21:30 做 5 分钟当日收口');
+    assert.equal(items[2].source, 'section');
   });
 });

@@ -15,22 +15,31 @@
     @action="calendarStore.fetchHeatmap()"
   />
 
-  <div v-else class="cl-card rounded-outer p-4 sm:p-5 transition-colors">
-    <!-- 头部：标题、年份切换与折叠控制 -->
-    <div class="flex items-center justify-between gap-2 flex-wrap">
-      <div class="flex items-center gap-2 min-w-0">
-        <Flame class="w-4 h-4 cl-accent-text shrink-0" aria-hidden="true" />
-        <h3 class="text-sm font-semibold cl-text">记录热力图</h3>
-        <span
-          v-if="heatmap && heatmap.current_streak > 0"
-          class="cl-alert-warning inline-flex items-center gap-1 px-2 py-0.5 rounded-control text-[11px] font-medium border cl-tabular"
+  <section v-else aria-label="年度足迹热力图" class="cl-card rounded-outer p-4 sm:p-5 transition-colors">
+    <!-- 顶部一行：标题 + 内联核心指标 + 年份切换（告别臃肿大色块） -->
+    <div class="flex items-center justify-between gap-3 flex-wrap">
+      <div class="flex items-center flex-wrap gap-x-3 gap-y-1 min-w-0">
+        <div class="flex items-center gap-1.5">
+          <Flame class="w-4 h-4 cl-accent-text shrink-0" aria-hidden="true" />
+          <h2 class="text-sm font-semibold cl-text">年度足迹</h2>
+        </div>
+
+        <div
+          v-if="heatmap"
+          class="hidden md:flex items-center gap-3 text-xs cl-text-muted cl-tabular"
         >
-          连续 {{ heatmap.current_streak }} 天
-        </span>
+          <span>年度 <strong class="cl-text font-semibold">{{ heatmap.total_notes }}</strong> 篇</span>
+          <span class="opacity-40">·</span>
+          <span>活跃 <strong class="cl-text font-semibold">{{ heatmap.active_days }}</strong> 天</span>
+          <span class="opacity-40">·</span>
+          <span>当前连击 <strong class="cl-accent-text font-semibold">{{ heatmap.current_streak }}</strong> 天</span>
+          <span class="opacity-40">·</span>
+          <span>最长 <strong class="cl-text font-semibold">{{ heatmap.longest_streak }}</strong> 天</span>
+        </div>
       </div>
 
-      <div class="flex items-center gap-1.5">
-        <div class="flex items-center rounded-inner cl-subtle border cl-border-soft px-1 py-0.5 text-xs">
+      <div class="flex items-center gap-1.5 shrink-0">
+        <div class="flex items-center rounded-control cl-subtle px-0.5 py-0.5 text-xs">
           <button
             type="button"
             @click="changeYear(-1)"
@@ -72,24 +81,27 @@
       </div>
     </div>
 
-    <div v-show="!collapsed" class="mt-3 space-y-3">
-      <!-- 核心统计指标 -->
-      <div v-if="heatmap" class="grid grid-cols-2 sm:grid-cols-4 gap-2 text-center">
-        <div class="rounded-inner cl-subtle px-2.5 py-2">
-          <div class="text-[11px] cl-text-muted">年度记事</div>
-          <div class="text-sm font-bold cl-text cl-tabular mt-0.5">{{ heatmap.total_notes }}</div>
+    <div v-show="!collapsed" class="mt-3.5 space-y-3">
+      <!-- 移动端紧凑细线指标条 -->
+      <div
+        v-if="heatmap"
+        class="md:hidden grid grid-cols-4 divide-x cl-border-soft py-1.5 rounded-inner cl-subtle text-center cl-tabular"
+      >
+        <div class="px-1">
+          <div class="text-[10px] cl-text-muted">记事</div>
+          <div class="text-xs font-semibold cl-text">{{ heatmap.total_notes }}</div>
         </div>
-        <div class="rounded-inner cl-subtle px-2.5 py-2">
-          <div class="text-[11px] cl-text-muted">活跃天数</div>
-          <div class="text-sm font-bold cl-text cl-tabular mt-0.5">{{ heatmap.active_days }} 天</div>
+        <div class="px-1">
+          <div class="text-[10px] cl-text-muted">活跃</div>
+          <div class="text-xs font-semibold cl-text">{{ heatmap.active_days }}天</div>
         </div>
-        <div class="rounded-inner cl-subtle px-2.5 py-2">
-          <div class="text-[11px] cl-text-muted">当前连击</div>
-          <div class="text-sm font-bold cl-accent-text cl-tabular mt-0.5">{{ heatmap.current_streak }} 天</div>
+        <div class="px-1">
+          <div class="text-[10px] cl-text-muted">连击</div>
+          <div class="text-xs font-semibold cl-accent-text">{{ heatmap.current_streak }}天</div>
         </div>
-        <div class="rounded-inner cl-subtle px-2.5 py-2">
-          <div class="text-[11px] cl-text-muted">最长连击</div>
-          <div class="text-sm font-bold cl-text cl-tabular mt-0.5">{{ heatmap.longest_streak }} 天</div>
+        <div class="px-1">
+          <div class="text-[10px] cl-text-muted">最长</div>
+          <div class="text-xs font-semibold cl-text">{{ heatmap.longest_streak }}天</div>
         </div>
       </div>
 
@@ -100,74 +112,85 @@
         description="切换年份或回到记事首页开始记录"
       />
 
-      <!-- 矩阵区域（支持横向平滑滚动） -->
-      <div v-else class="overflow-x-auto pb-1">
-        <div class="inline-block min-w-full">
-          <!-- 月份标签行 -->
-          <div class="flex items-center mb-1 pl-6 text-[10px] cl-text-muted select-none cl-tabular">
-            <div
-              v-for="(_col, colIdx) in weeks"
-              :key="'m-' + colIdx"
-              class="shrink-0 relative"
-              :class="compact ? 'w-3.5 mr-[3px]' : 'w-3.5 mr-1'"
-            >
-              <span v-if="monthLabels[colIdx]" class="whitespace-nowrap absolute -top-0.5 left-0">
-                {{ monthLabels[colIdx] }}
-              </span>
-            </div>
-          </div>
-
-          <div class="flex items-start pt-3">
-            <!-- 星期纵轴标签 -->
-            <div
-              class="flex flex-col justify-between pr-1.5 text-[10px] cl-text-muted select-none shrink-0"
-              :class="compact ? 'h-[98px]' : 'h-[104px]'"
-            >
-              <span class="leading-none">日</span>
-              <span class="leading-none">三</span>
-              <span class="leading-none">六</span>
+      <!-- 矩阵区域：桌面端 CSS Grid 自适应 100% 宽度零横向滚动条；移动端横向可滑动并自动定位最新月份 -->
+      <div
+        v-else
+        ref="scrollContainerRef"
+        class="overflow-x-auto lg:overflow-x-visible pb-1"
+      >
+        <div class="min-w-[740px] lg:min-w-0 w-full">
+          <div class="flex items-stretch gap-2">
+            <!-- 星期纵轴标签（与 7 行热力格像素级精确对齐） -->
+            <div class="pt-5 grid grid-rows-7 gap-[3px] text-[10px] cl-text-muted select-none shrink-0 items-center leading-none">
+              <span>日</span>
+              <span aria-hidden="true"></span>
+              <span aria-hidden="true"></span>
+              <span>三</span>
+              <span aria-hidden="true"></span>
+              <span aria-hidden="true"></span>
+              <span>六</span>
             </div>
 
-            <!-- 周列格子 -->
-            <div class="flex">
+            <!-- 月份 + 53 周自适配栅格 -->
+            <div class="flex-1 min-w-0">
+              <!-- 月份标签行 -->
               <div
-                v-for="(week, wIdx) in weeks"
-                :key="'w-' + wIdx"
-                class="flex flex-col shrink-0"
-                :class="compact ? 'gap-[3px] mr-[3px]' : 'gap-1 mr-1'"
+                class="grid gap-[3px] mb-1.5 text-[10px] cl-text-muted select-none cl-tabular h-3.5"
+                :style="{ gridTemplateColumns: `repeat(${weeks.length}, minmax(0, 1fr))` }"
               >
-                <button
-                  v-for="(cell, dIdx) in week"
-                  :key="'c-' + wIdx + '-' + dIdx"
-                  type="button"
-                  :disabled="!cell"
-                  :tabindex="cell ? 0 : -1"
-                  :aria-hidden="!cell ? 'true' : undefined"
-                  @click="cell && onCellTap(cell, $event)"
-                  @mouseenter="cell && onHoverDay(cell, $event)"
-                  @mousemove="cell && onMoveDay($event)"
-                  @mouseleave="hoveredDay = null; tooltipPos.visible = false"
-                  @focus="cell && onFocusDay(cell)"
-                  @blur="hoveredDay = null; tooltipPos.visible = false"
-                  class="rounded-[3px] transition-transform duration-150"
-                  :class="[
-                    compact ? 'w-3 h-3' : 'w-3.5 h-3.5',
-                    !cell ? 'opacity-0 pointer-events-none' : 'cursor-pointer hover:scale-125',
-                    cell && (notesStore.selectedDate === cell.date || selectedDayDetail?.date === cell.date)
-                      ? 'ring-2 ring-[color:var(--cl-accent)] ring-offset-1 scale-110'
-                      : '',
-                  ]"
-                  :style="
-                    cell
-                      ? {
-                          backgroundColor: levelColor(cell.level),
-                          '--tw-ring-offset-color': 'var(--cl-surface)',
-                        }
-                      : undefined
-                  "
-                  :aria-label="cell ? `${cell.date}: ${cell.notes_count} 篇笔记，${cell.reminders_count} 项待办` : undefined"
-                  :aria-pressed="cell ? selectedDayDetail?.date === cell.date || notesStore.selectedDate === cell.date : undefined"
-                ></button>
+                <div
+                  v-for="(_col, colIdx) in weeks"
+                  :key="'m-' + colIdx"
+                  class="relative overflow-visible"
+                >
+                  <span v-if="monthLabels[colIdx]" class="whitespace-nowrap absolute top-0 left-0">
+                    {{ monthLabels[colIdx] }}
+                  </span>
+                </div>
+              </div>
+
+              <!-- 周列网格 -->
+              <div
+                class="grid gap-[3px]"
+                :style="{ gridTemplateColumns: `repeat(${weeks.length}, minmax(0, 1fr))` }"
+              >
+                <div
+                  v-for="(week, wIdx) in weeks"
+                  :key="'w-' + wIdx"
+                  class="grid grid-rows-7 gap-[3px]"
+                >
+                  <button
+                    v-for="(cell, dIdx) in week"
+                    :key="'c-' + wIdx + '-' + dIdx"
+                    type="button"
+                    :disabled="!cell"
+                    :tabindex="cell ? 0 : -1"
+                    :aria-hidden="!cell ? 'true' : undefined"
+                    @click="cell && onCellTap(cell, $event)"
+                    @mouseenter="cell && onHoverDay(cell, $event)"
+                    @mousemove="cell && onMoveDay($event)"
+                    @mouseleave="hoveredDay = null; tooltipPos.visible = false"
+                    @focus="cell && onFocusDay(cell)"
+                    @blur="hoveredDay = null; tooltipPos.visible = false"
+                    class="w-full aspect-square max-h-[15px] rounded-[3px] transition-transform duration-150"
+                    :class="[
+                      !cell ? 'opacity-0 pointer-events-none' : 'cursor-pointer hover:scale-125',
+                      cell && isCellSelected(cell.date)
+                        ? 'ring-2 ring-[color:var(--cl-accent)] ring-offset-1 scale-110 z-10'
+                        : '',
+                    ]"
+                    :style="
+                      cell
+                        ? {
+                            backgroundColor: levelColor(cell.level),
+                            '--tw-ring-offset-color': 'var(--cl-surface)',
+                          }
+                        : undefined
+                    "
+                    :aria-label="cell ? `${cell.date}: ${cell.notes_count} 篇笔记，${cell.reminders_count} 项待办` : undefined"
+                    :aria-pressed="cell ? isCellSelected(cell.date) : undefined"
+                  ></button>
+                </div>
               </div>
             </div>
           </div>
@@ -177,23 +200,31 @@
       <!-- 触控/非悬停点击详情摘要条 -->
       <div
         v-if="selectedDayDetail"
-        class="rounded-inner cl-subtle border cl-border-soft px-3 py-2 flex items-center justify-between flex-wrap gap-2 text-xs"
+        class="rounded-inner cl-subtle px-3 py-2 flex items-center justify-between flex-wrap gap-2 text-xs"
       >
         <div class="min-w-0 flex items-center flex-wrap gap-x-2 gap-y-0.5 cl-tabular">
           <span class="font-semibold cl-accent-text">{{ selectedDayDetail.date }}</span>
           <span class="cl-text-secondary">
             {{ selectedDayDetail.notes_count }} 篇笔记 · {{ selectedDayDetail.reminders_count }} 项待办
             <span v-if="selectedDayDetail.completed_count > 0" class="cl-text-muted">
-              (已完成 {{ selectedDayDetail.completed_count }})
+              （已完成 {{ selectedDayDetail.completed_count }}）
             </span>
           </span>
         </div>
         <div class="flex items-center gap-1.5 shrink-0">
           <button
-            v-if="!navigateToCalendar && notesStore.selectedDate === selectedDayDetail.date"
+            v-if="emitOnly"
+            type="button"
+            @click="applySelectedDayFilter"
+            class="cl-btn-primary cl-touch-target md:min-h-0 px-3 py-1 rounded-control text-xs font-medium"
+          >
+            定位当日剖析
+          </button>
+          <button
+            v-else-if="!navigateToCalendar && notesStore.selectedDate === selectedDayDetail.date"
             type="button"
             @click="clearDateFilter"
-            class="cl-btn-secondary cl-touch-target px-3 py-1.5 rounded-control text-xs font-medium"
+            class="cl-btn-secondary cl-touch-target md:min-h-0 px-3 py-1 rounded-control text-xs font-medium"
           >
             取消筛选
           </button>
@@ -201,22 +232,21 @@
             v-else
             type="button"
             @click="applySelectedDayFilter"
-            class="cl-btn-primary cl-touch-target px-3 py-1.5 rounded-control text-xs font-medium"
+            class="cl-btn-primary cl-touch-target md:min-h-0 px-3 py-1 rounded-control text-xs font-medium"
           >
             筛选当天记事
           </button>
         </div>
       </div>
 
-      <!-- 底部图例与实时提示摘要 -->
-      <div class="flex items-center justify-between flex-wrap gap-2 pt-1 text-[11px] cl-text-muted">
+      <!-- 底部静谧提示与图例 -->
+      <div class="flex items-center justify-between flex-wrap gap-2 text-[11px] cl-text-muted">
         <div class="truncate cl-tabular">
           <span v-if="hoveredDay" class="cl-text font-medium">
             {{ hoveredDay.date }} · {{ hoveredDay.notes_count }} 篇笔记 · {{ hoveredDay.reminders_count }} 项待办
-            <span v-if="hoveredDay.completed_count > 0">(已完成 {{ hoveredDay.completed_count }})</span>
+            <span v-if="hoveredDay.completed_count > 0">（已完成 {{ hoveredDay.completed_count }}）</span>
           </span>
-          <span v-else-if="compact">近 {{ compactWeekCount }} 周足迹 · 点选格子查看当日统计与筛选</span>
-          <span v-else>点选任意日期格子查看当日详情并筛选记事</span>
+          <span v-else>点选任意日期格子可与下方统计剖析联动</span>
         </div>
 
         <div class="flex items-center gap-1 shrink-0">
@@ -236,23 +266,23 @@
     <Teleport to="body">
       <div
         v-if="hoveredDay && tooltipPos.visible"
-        class="fixed z-50 pointer-events-none px-3 py-2 rounded-inner cl-popover cl-text text-xs border whitespace-nowrap"
+        class="fixed z-50 pointer-events-none px-3 py-2 rounded-inner cl-popover cl-text text-xs whitespace-nowrap"
         :style="{ left: `${tooltipPos.x}px`, top: `${tooltipPos.y}px` }"
       >
         <div class="font-semibold cl-accent-text cl-tabular">{{ hoveredDay.date }}</div>
         <div class="text-[11px] cl-text-secondary mt-0.5 cl-tabular">
           笔记 {{ hoveredDay.notes_count }} 篇 · 待办 {{ hoveredDay.reminders_count }} 项
           <span v-if="hoveredDay.completed_count > 0" class="cl-accent-text">
-            (已完成 {{ hoveredDay.completed_count }})
+            （已完成 {{ hoveredDay.completed_count }}）
           </span>
         </div>
       </div>
     </Teleport>
-  </div>
+  </section>
 </template>
 
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue';
+import { computed, nextTick, onMounted, ref, watch } from 'vue';
 import { useRouter } from 'vue-router';
 import { Flame, ChevronLeft, ChevronRight, ChevronDown } from 'lucide-vue-next';
 import { HeatmapDay } from '../api/client';
@@ -265,15 +295,27 @@ const props = withDefaults(
   defineProps<{
     compact?: boolean;
     navigateToCalendar?: boolean;
+    emitOnly?: boolean;
+    selectedDate?: string;
   }>(),
-  { compact: false, navigateToCalendar: false }
+  {
+    compact: false,
+    navigateToCalendar: false,
+    emitOnly: false,
+    selectedDate: undefined,
+  }
 );
+
+const emit = defineEmits<{
+  (e: 'select-date', date: string): void;
+}>();
 
 const router = useRouter();
 const calendarStore = useCalendarStore();
 const notesStore = useNotesStore();
 const uiStore = useUiStore();
 
+const scrollContainerRef = ref<HTMLElement | null>(null);
 const collapsed = ref(false);
 const hoveredDay = ref<HeatmapDay | null>(null);
 const selectedDayDetail = ref<HeatmapDay | null>(null);
@@ -281,13 +323,37 @@ const tooltipPos = ref({ x: 0, y: 0, visible: false });
 const maxYear = new Date().getFullYear() + 1;
 const compactWeekCount = 16;
 
+function scrollHeatmapToLatestOnNarrow() {
+  void nextTick(() => {
+    const el = scrollContainerRef.value;
+    if (!el || typeof window === 'undefined' || window.innerWidth >= 1024) return;
+    el.scrollLeft = el.scrollWidth;
+  });
+}
+
 onMounted(() => {
   if (!calendarStore.heatmap) {
     void calendarStore.fetchHeatmap();
+  } else {
+    scrollHeatmapToLatestOnNarrow();
   }
 });
 
 const heatmap = computed(() => calendarStore.heatmap);
+
+watch(
+  () => heatmap.value?.year,
+  () => {
+    scrollHeatmapToLatestOnNarrow();
+  }
+);
+
+function isCellSelected(date: string): boolean {
+  if (props.selectedDate !== undefined) {
+    return props.selectedDate === date;
+  }
+  return notesStore.selectedDate === date || selectedDayDetail.value?.date === date;
+}
 
 function changeYear(delta: number) {
   const target = calendarStore.heatmapYear + delta;
@@ -351,7 +417,7 @@ const monthLabels = computed<Record<number, string>>(() => {
     if (!firstValid) return;
     const monthPart = firstValid.date.slice(5, 7);
     if (monthPart !== lastMonth) {
-      if (colIdx === 0 || !labels[colIdx - 1]) {
+      if (colIdx === 0 || (!labels[colIdx - 1] && !labels[colIdx - 2])) {
         labels[colIdx] = `${Number(monthPart)}月`;
       }
       lastMonth = monthPart;
@@ -373,7 +439,11 @@ function isTouchOrNarrowInteraction(event?: MouseEvent): boolean {
 function onCellTap(day: HeatmapDay, event: MouseEvent) {
   selectedDayDetail.value = day;
 
-  // 在移动端、触屏或跨页跳转模式下先展示非悬停摘要条，由用户点击「筛选当天记事」触发筛选/跳转
+  if (props.emitOnly) {
+    emit('select-date', day.date);
+    return;
+  }
+
   if (props.navigateToCalendar || isTouchOrNarrowInteraction(event)) {
     return;
   }
@@ -388,6 +458,12 @@ function onCellTap(day: HeatmapDay, event: MouseEvent) {
 function applySelectedDayFilter() {
   if (!selectedDayDetail.value) return;
   const targetDate = selectedDayDetail.value.date;
+  if (props.emitOnly) {
+    emit('select-date', targetDate);
+    const el = document.getElementById('date-deep-dive');
+    el?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    return;
+  }
   notesStore.setSelectedDate(targetDate);
   if (props.navigateToCalendar) {
     void router.push('/calendar');

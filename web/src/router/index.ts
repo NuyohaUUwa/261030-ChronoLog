@@ -14,6 +14,10 @@ declare module 'vue-router' {
 
 const router = createRouter({
   history: createWebHistory(),
+  scrollBehavior(_to, _from, savedPosition) {
+    if (savedPosition) return savedPosition;
+    return { top: 0 };
+  },
   routes: [
     {
       path: '/login',
@@ -38,6 +42,12 @@ const router = createRouter({
       name: 'calendar',
       component: () => import('../views/CalendarView.vue'),
       meta: { requiresAuth: true, title: '时光日历', mode: 'read' },
+    },
+    {
+      path: '/calendar/full',
+      name: 'big-calendar',
+      component: () => import('../views/BigCalendarView.vue'),
+      meta: { requiresAuth: true, title: '大日历', mode: 'operate' },
     },
     {
       path: '/settings',

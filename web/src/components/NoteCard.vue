@@ -1,528 +1,539 @@
 <template>
   <article
     :id="'note-' + note.id"
-    class="cl-note-item cl-card rounded-[var(--cl-radius-outer)] transition-shadow duration-200 overflow-hidden"
+    class="group cl-note-item cl-card-interactive rounded-outer overflow-hidden"
   >
-    <!-- 卡片头部：时间、心情、胶囊状态与右侧轻量操作 -->
-    <div class="px-4 sm:px-5 py-2.5 sm:py-3 cl-card-header flex items-center justify-between gap-2">
-      <div class="flex items-center flex-wrap gap-2 text-xs cl-text-muted min-w-0">
-        <time
-          :datetime="note.created_at"
-          class="inline-flex items-center gap-1.5 font-medium cl-tabular shrink-0"
-        >
-          <Clock class="w-3.5 h-3.5 opacity-80" aria-hidden="true" />
-          <span>{{ formatTime(note.created_at) }}</span>
-        </time>
-
-        <span
-          v-if="moodMeta"
-          class="inline-flex items-center gap-1 px-2 py-0.5 rounded-[var(--cl-radius-control)] text-xs font-medium border"
-          :class="moodMeta.badgeClass"
-        >
-          <span aria-hidden="true">{{ moodMeta.emoji }}</span>
-          <span>{{ moodMeta.label }}</span>
-        </span>
-
-        <span
-          v-if="isCapsule && isLocked"
-          class="cl-alert-warning inline-flex items-center gap-1 px-2 py-0.5 rounded-[var(--cl-radius-control)] text-xs font-medium border"
-          :title="`将于 ${formatRemindTime(note.unlock_at || '')} 解锁`"
-        >
-          <Lock class="w-3 h-3" aria-hidden="true" />
-          <span>胶囊封印中</span>
-        </span>
-        <span
-          v-else-if="isCapsule && !isLocked"
-          class="cl-alert-warning inline-flex items-center gap-1 px-2 py-0.5 rounded-[var(--cl-radius-control)] text-xs font-medium border"
-          :title="`已于 ${formatRemindTime(note.unlock_at || '')} 解锁`"
-        >
-          <LockOpen class="w-3 h-3" aria-hidden="true" />
-          <span>胶囊已解封</span>
-        </span>
-      </div>
-
-      <div class="flex items-center gap-1 shrink-0">
-        <button
-          v-if="!isLocked"
-          type="button"
-          @click.stop="copyMarkdown"
-          :aria-label="copied ? '已复制 Markdown 正文' : '复制 Markdown 正文'"
-          :title="copied ? '已复制到剪贴板' : '复制 Markdown'"
-          class="cl-btn-ghost cl-touch-target px-2.5 md:px-2 py-1 rounded-[var(--cl-radius-control)] text-xs cl-text-muted hover:cl-text inline-flex items-center justify-center gap-1"
-        >
-          <Check v-if="copied" class="w-4 h-4 md:w-3.5 md:h-3.5 cl-accent-text" aria-hidden="true" />
-          <Copy v-else class="w-4 h-4 md:w-3.5 md:h-3.5" aria-hidden="true" />
-          <span v-if="copied" class="text-xs cl-accent-text font-medium">已复制</span>
-        </button>
-
-        <button
-          v-if="!isEditing && !isLocked"
-          type="button"
-          @click.stop="startEdit"
-          :disabled="isReadOnly || actionBusy"
-          aria-label="编辑笔记正文、标签与提醒"
-          :title="isReadOnly ? '离线只读模式下暂不可编辑' : '编辑'"
-          class="cl-btn-ghost cl-touch-target p-2 md:p-1.5 cl-text-muted hover:cl-text rounded-[var(--cl-radius-control)] inline-flex items-center justify-center"
-        >
-          <Pencil class="w-4 h-4 md:w-3.5 md:h-3.5" aria-hidden="true" />
-        </button>
-
-        <button
-          type="button"
-          @click.stop="startDeleteConfirm"
-          :disabled="isReadOnly || actionBusy"
-          aria-label="删除笔记"
-          :title="isReadOnly ? '离线只读模式下暂不可删除' : '删除笔记'"
-          class="cl-btn-ghost cl-touch-target p-2 md:p-1.5 cl-text-muted hover:text-[var(--cl-danger-text)] rounded-[var(--cl-radius-control)] inline-flex items-center justify-center"
-        >
-          <Trash2 class="w-4 h-4 md:w-3.5 md:h-3.5" aria-hidden="true" />
-        </button>
-      </div>
-    </div>
-
-    <!-- 行内操作异常提示条 -->
-    <div
-      v-if="actionError"
-      role="alert"
-      class="cl-alert-danger mx-4 sm:mx-5 mt-3 px-3 py-2 rounded-[var(--cl-radius-inner)] border text-xs flex items-center justify-between gap-2"
-    >
-      <div class="flex items-center gap-1.5 min-w-0">
-        <AlertCircle class="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
-        <span class="break-words">{{ actionError }}</span>
-      </div>
-      <button
-        type="button"
-        @click.stop="actionError = ''"
-        aria-label="关闭错误提示"
-        class="cl-btn-ghost cl-touch-target shrink-0 p-1 rounded-[var(--cl-radius-control)] inline-flex items-center justify-center"
-      >
-        <X class="w-3.5 h-3.5" aria-hidden="true" />
-      </button>
-    </div>
-
-    <!-- 待办提醒条（独立于头部操作栏，移动端自动占满行宽以避免 360px 溢出） -->
-    <div
-      v-if="!isEditing && !isLocked && note.reminders && note.reminders.length > 0"
-      class="px-4 sm:px-5 pt-3 flex items-center flex-wrap gap-2"
-    >
-      <template v-for="rem in note.reminders" :key="rem.id">
-        <div
-          v-if="rem.status === 'pending'"
-          class="cl-alert-warning w-full sm:w-auto max-w-full flex items-center justify-between gap-2 px-3 py-1.5 rounded-[var(--cl-radius-control)] border text-xs font-medium"
-          :title="rem.reason || '到期提醒'"
-        >
-          <div class="flex items-center flex-wrap gap-1.5 min-w-0 flex-1">
-            <Bell class="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
-            <span class="break-words [overflow-wrap:anywhere]">{{ rem.title }}</span>
-            <span class="text-xs opacity-85 cl-tabular shrink-0">{{ formatRemindTime(rem.remind_at) }}</span>
-          </div>
-          <div class="flex items-center gap-1 shrink-0">
-            <button
-              type="button"
-              @click.stop="handleCompleteReminder(rem.id)"
-              :disabled="isReadOnly || isReminderBusy(rem.id)"
-              :aria-label="`标记待办「${rem.title}」已完成`"
-              :title="isReadOnly ? '离线只读模式下暂不可修改' : '标记完成'"
-              class="cl-btn-ghost cl-touch-target p-1.5 md:p-1 rounded-[var(--cl-radius-control)] inline-flex items-center justify-center"
-            >
-              <Loader2
-                v-if="isReminderActionBusy(rem.id, 'complete')"
-                class="w-4 h-4 md:w-3.5 md:h-3.5 animate-spin"
-                aria-hidden="true"
-              />
-              <CheckCircle v-else class="w-4 h-4 md:w-3.5 md:h-3.5" aria-hidden="true" />
-            </button>
-            <button
-              type="button"
-              @click.stop="handleCancelReminder(rem.id)"
-              :disabled="isReadOnly || isReminderBusy(rem.id)"
-              :aria-label="`取消待办「${rem.title}」`"
-              :title="isReadOnly ? '离线只读模式下暂不可修改' : '取消待办'"
-              class="cl-btn-ghost cl-touch-target p-1.5 md:p-1 rounded-[var(--cl-radius-control)] inline-flex items-center justify-center"
-            >
-              <Loader2
-                v-if="isReminderActionBusy(rem.id, 'cancel')"
-                class="w-4 h-4 md:w-3.5 md:h-3.5 animate-spin"
-                aria-hidden="true"
-              />
-              <XCircle v-else class="w-4 h-4 md:w-3.5 md:h-3.5" aria-hidden="true" />
-            </button>
-          </div>
-        </div>
-
-        <div
-          v-else-if="rem.status === 'completed'"
-          class="w-full sm:w-auto max-w-full flex items-center justify-between gap-2 px-3 py-1.5 rounded-[var(--cl-radius-control)] text-xs cl-subtle cl-text-muted border cl-border-soft"
-          title="已完成待办，可点击恢复"
-        >
-          <div class="flex items-center gap-1.5 min-w-0 flex-1">
-            <Check class="w-3.5 h-3.5 cl-accent-text shrink-0" aria-hidden="true" />
-            <span class="line-through break-words [overflow-wrap:anywhere]">{{ rem.title }}</span>
-          </div>
-          <button
-            type="button"
-            @click.stop="handleReopenReminder(rem.id)"
-            :disabled="isReadOnly || isReminderBusy(rem.id)"
-            :aria-label="`恢复待办「${rem.title}」为未完成`"
-            :title="isReadOnly ? '离线只读模式下暂不可修改' : '恢复为未完成'"
-            class="cl-btn-ghost cl-touch-target p-1.5 md:p-1 rounded-[var(--cl-radius-control)] shrink-0 inline-flex items-center justify-center hover:cl-text"
+    <!-- 极简一体卡片内边距（彻底消除三段式分割线噪声） -->
+    <div class="px-4 sm:px-5 pt-3.5 pb-4">
+      <!-- 顶部静谧元信息行：时间 + 心情 + 胶囊状态 + 右侧悬停操作 -->
+      <div class="flex items-center justify-between gap-2 mb-2.5">
+        <div class="flex items-center flex-wrap gap-2 text-xs cl-text-muted min-w-0">
+          <time
+            :datetime="note.created_at"
+            class="font-medium cl-tabular shrink-0"
           >
-            <Loader2
-              v-if="isReminderActionBusy(rem.id, 'reopen')"
-              class="w-3.5 h-3.5 animate-spin"
-              aria-hidden="true"
-            />
-            <RotateCcw v-else class="w-3.5 h-3.5" aria-hidden="true" />
-          </button>
-        </div>
+            {{ formatTime(note.created_at) }}
+          </time>
 
-        <div
-          v-else-if="rem.status === 'cancelled'"
-          class="w-full sm:w-auto max-w-full flex items-center justify-between gap-2 px-3 py-1.5 rounded-[var(--cl-radius-control)] text-xs cl-subtle cl-text-muted border cl-border-soft"
-          title="已取消待办，可点击恢复"
-        >
-          <span class="line-through break-words [overflow-wrap:anywhere] min-w-0 flex-1">
-            {{ rem.title }}（已取消）
+          <MoodBadge v-if="moodMeta" :mood="moodMeta" size="xs" />
+
+          <span
+            v-if="isCapsule && isLocked"
+            class="cl-alert-warning inline-flex items-center gap-1 px-2 py-0.5 rounded-pill text-[11px] font-medium border"
+            :title="`将于 ${formatRemindTime(note.unlock_at || '')} 解锁`"
+          >
+            <Lock class="w-3 h-3" aria-hidden="true" />
+            <span>胶囊封印中</span>
           </span>
-          <button
-            type="button"
-            @click.stop="handleReopenReminder(rem.id)"
-            :disabled="isReadOnly || isReminderBusy(rem.id)"
-            :aria-label="`恢复待办「${rem.title}」为未完成`"
-            :title="isReadOnly ? '离线只读模式下暂不可修改' : '恢复为未完成'"
-            class="cl-btn-ghost cl-touch-target p-1.5 md:p-1 rounded-[var(--cl-radius-control)] shrink-0 inline-flex items-center justify-center hover:cl-text"
+          <span
+            v-else-if="isCapsule && !isLocked"
+            class="cl-alert-warning inline-flex items-center gap-1 px-2 py-0.5 rounded-pill text-[11px] font-medium border"
+            :title="`已于 ${formatRemindTime(note.unlock_at || '')} 解锁`"
           >
-            <Loader2
-              v-if="isReminderActionBusy(rem.id, 'reopen')"
-              class="w-3.5 h-3.5 animate-spin"
-              aria-hidden="true"
-            />
-            <RotateCcw v-else class="w-3.5 h-3.5" aria-hidden="true" />
-          </button>
+            <LockOpen class="w-3 h-3" aria-hidden="true" />
+            <span>已解封</span>
+          </span>
         </div>
-      </template>
-    </div>
 
-    <!-- 卡片主体：二次编辑表单 -->
-    <div v-if="isEditing" class="p-4 sm:p-5 space-y-3.5 cl-subtle">
-      <div
-        v-if="editError"
-        role="alert"
-        class="cl-alert-danger px-3 py-2 rounded-[var(--cl-radius-control)] border text-xs break-words"
-      >
-        {{ editError }}
-      </div>
-
-      <div>
-        <label :for="`edit-content-${note.id}`" class="block text-xs font-medium cl-text-secondary mb-1.5">
-          正文内容（支持 Markdown）
-        </label>
-        <textarea
-          :id="`edit-content-${note.id}`"
-          v-model="editContent"
-          rows="5"
-          class="w-full px-3.5 py-2.5 cl-input rounded-[var(--cl-radius-inner)] text-sm outline-none resize-y leading-relaxed"
-          placeholder="输入笔记正文..."
-        ></textarea>
-      </div>
-
-      <div>
-        <label :for="`edit-tags-${note.id}`" class="block text-xs font-medium cl-text-secondary mb-1.5">
-          标签分类（逗号或空格分隔，如：工作/方案, 会议）
-        </label>
-        <input
-          :id="`edit-tags-${note.id}`"
-          v-model="editTagsStr"
-          type="text"
-          class="w-full min-h-[44px] md:min-h-0 px-3.5 py-2 cl-input rounded-[var(--cl-radius-control)] text-xs outline-none"
-          placeholder="标签分类..."
-        />
-      </div>
-
-      <div class="flex items-center flex-wrap gap-1.5" role="group" aria-label="选择心情">
-        <span class="text-xs font-medium cl-text-secondary mr-1">心情：</span>
-        <button
-          v-for="m in MOOD_OPTIONS"
-          :key="m.id"
-          type="button"
-          @click="editMood = editMood === m.id ? '' : m.id"
-          :aria-pressed="editMood === m.id"
-          class="cl-touch-target px-2.5 py-1 rounded-[var(--cl-radius-control)] text-xs font-medium border transition-colors"
+        <!-- 桌面端静息隐退，悬停/聚焦/已复制时清晰浮现；移动端保持触控可达 -->
+        <div
+          class="flex items-center gap-0.5 shrink-0 transition-opacity duration-150"
           :class="
-            editMood === m.id
-              ? m.badgeClass
-              : 'cl-card-solid cl-text-secondary cl-border-soft hover:cl-text'
+            copied || isEditing
+              ? 'opacity-100'
+              : 'opacity-100 md:opacity-0 md:group-hover:opacity-100 md:group-focus-within:opacity-100'
           "
         >
-          <span aria-hidden="true">{{ m.emoji }}</span> {{ m.label }}
-        </button>
-      </div>
-
-      <!-- 提醒待办编辑区 -->
-      <div class="pt-2.5 border-t cl-border-soft space-y-2.5">
-        <div class="flex items-center justify-between gap-2 flex-wrap">
-          <span class="text-xs font-medium cl-text-secondary inline-flex items-center gap-1">
-            <Bell class="w-3.5 h-3.5 cl-accent-text" aria-hidden="true" />
-            <span class="cl-tabular">提醒待办（{{ editReminders.length }}）</span>
-          </span>
           <button
+            v-if="!isLocked"
             type="button"
-            @click="addDraftReminder"
-            :disabled="saving || editReminders.length >= 20"
-            class="cl-btn-secondary cl-touch-target px-3 py-1 rounded-[var(--cl-radius-control)] text-xs font-medium cl-accent-text"
+            @click.stop="copyMarkdown"
+            :aria-label="copied ? '已复制 Markdown 正文' : '复制 Markdown 正文'"
+            :title="copied ? '已复制到剪贴板' : '复制 Markdown'"
+            class="cl-btn-ghost cl-touch-target md:h-7 px-2 md:px-1.5 rounded-control text-xs cl-text-muted hover:cl-text inline-flex items-center justify-center gap-1"
           >
-            + 添加提醒
+            <Check v-if="copied" class="w-3.5 h-3.5 cl-accent-text" aria-hidden="true" />
+            <Copy v-else class="w-3.5 h-3.5" aria-hidden="true" />
+            <span v-if="copied" class="text-[11px] cl-accent-text font-medium">已复制</span>
           </button>
-        </div>
 
-        <div v-if="editReminders.length === 0" class="text-xs cl-text-muted py-1">
-          暂无提醒待办，点击「+ 添加提醒」可手动设定定时提醒。
-        </div>
-
-        <div v-else class="space-y-2.5">
-          <div
-            v-for="(rem, idx) in editReminders"
-            :key="rem.localKey"
-            class="p-3 rounded-[var(--cl-radius-inner)] cl-card-solid border cl-border-soft space-y-2"
+          <button
+            v-if="!isEditing && !isLocked"
+            type="button"
+            @click.stop="startEdit"
+            :disabled="isReadOnly || actionBusy"
+            aria-label="编辑笔记正文、标签与提醒"
+            :title="isReadOnly ? '离线只读模式下暂不可编辑' : '编辑'"
+            class="cl-btn-ghost cl-touch-target md:w-7 md:h-7 cl-text-muted hover:cl-text rounded-control inline-flex items-center justify-center"
           >
-            <div class="flex items-center gap-2">
-              <input
-                v-model="rem.title"
-                type="text"
-                maxlength="120"
-                :aria-label="`第 ${idx + 1} 条提醒标题`"
-                placeholder="提醒标题（必填）"
-                class="flex-1 min-w-0 min-h-[44px] md:min-h-0 px-2.5 py-1.5 cl-input rounded-[var(--cl-radius-control)] text-xs outline-none"
-              />
-              <button
-                type="button"
-                @click="removeDraftReminder(rem.localKey)"
-                :disabled="saving"
-                :aria-label="`移除提醒 ${rem.title || idx + 1}`"
-                title="移除这条提醒"
-                class="cl-btn-ghost cl-touch-target shrink-0 p-2 md:p-1.5 rounded-[var(--cl-radius-control)] cl-text-muted hover:text-[var(--cl-danger-text)] inline-flex items-center justify-center"
-              >
-                <Trash2 class="w-4 h-4 md:w-3.5 md:h-3.5" aria-hidden="true" />
-              </button>
-            </div>
-            <div class="flex flex-col sm:flex-row sm:items-center gap-2">
-              <input
-                v-model="rem.remindAtLocal"
-                type="datetime-local"
-                :aria-label="`第 ${idx + 1} 条提醒时间`"
-                class="w-full sm:w-auto sm:flex-1 sm:min-w-[180px] min-w-0 min-h-[44px] md:min-h-0 px-2.5 py-1.5 cl-input rounded-[var(--cl-radius-control)] text-xs outline-none font-mono"
-              />
-              <select
-                v-model="rem.status"
-                :aria-label="`第 ${idx + 1} 条提醒状态`"
-                class="w-full sm:w-auto min-h-[44px] md:min-h-0 px-2.5 py-1.5 cl-input rounded-[var(--cl-radius-control)] text-xs outline-none"
-              >
-                <option value="pending">待完成</option>
-                <option value="completed">已完成</option>
-                <option value="cancelled">已取消</option>
-              </select>
-            </div>
-          </div>
-        </div>
-      </div>
+            <Pencil class="w-3.5 h-3.5" aria-hidden="true" />
+          </button>
 
-      <div class="flex items-center justify-end gap-2 pt-2">
-        <button
-          type="button"
-          @click="cancelEdit"
-          :disabled="saving"
-          class="cl-btn-secondary cl-touch-target px-3.5 py-1.5 rounded-[var(--cl-radius-control)] text-xs font-medium"
-        >
-          取消编辑
-        </button>
-        <button
-          type="button"
-          @click="saveEdit"
-          :disabled="saving"
-          class="cl-btn-primary cl-touch-target px-4 py-1.5 rounded-[var(--cl-radius-control)] text-xs font-medium inline-flex items-center gap-1.5"
-        >
-          <Loader2 v-if="saving" class="w-3.5 h-3.5 animate-spin" aria-hidden="true" />
-          <span>{{ saving ? '正在保存...' : '保存修改' }}</span>
-        </button>
-      </div>
-    </div>
-
-    <!-- 卡片主体：时光胶囊封印态 -->
-    <div v-else-if="isLocked" class="p-4 sm:p-5">
-      <div class="cl-alert-warning rounded-[var(--cl-radius-inner)] border p-5 text-center space-y-3">
-        <div
-          class="w-10 h-10 mx-auto rounded-[var(--cl-radius-inner)] cl-card-solid border cl-border flex items-center justify-center"
-          aria-hidden="true"
-        >
-          <Lock class="w-4 h-4" />
-        </div>
-        <div class="space-y-1">
-          <h3 class="text-sm font-semibold">
-            时光胶囊封存中
-          </h3>
-          <p class="text-xs opacity-90 cl-tabular">
-            距离解封还有 <span class="font-semibold">{{ unlockCountdownText }}</span>（{{ formatFullDateTime(note.unlock_at || '') }}）
-          </p>
-        </div>
-
-        <div
-          v-if="note.processing_status === 'processing'"
-          class="inline-flex items-center gap-1.5 px-3 py-1 rounded-[var(--cl-radius-control)] text-xs cl-card-solid border cl-border"
-        >
-          <Loader2 class="w-3.5 h-3.5 animate-spin" aria-hidden="true" />
-          <span>正在同步云端版本与润色...</span>
-        </div>
-
-        <div
-          v-if="unsealError"
-          role="alert"
-          class="cl-alert-danger px-3 py-2 rounded-[var(--cl-radius-control)] border text-xs break-words"
-        >
-          {{ unsealError }}
-        </div>
-
-        <div class="pt-1 flex justify-center">
           <button
             type="button"
-            @click="startUnsealConfirm"
-            :disabled="isReadOnly || note.processing_status === 'processing' || unsealing"
-            class="cl-btn-secondary cl-touch-target px-4 py-2 md:py-1.5 rounded-[var(--cl-radius-control)] text-xs font-medium inline-flex items-center gap-1.5"
+            @click.stop="startDeleteConfirm"
+            :disabled="isReadOnly || actionBusy"
+            aria-label="删除笔记"
+            :title="isReadOnly ? '离线只读模式下暂不可删除' : '删除笔记'"
+            class="cl-btn-ghost cl-touch-target md:w-7 md:h-7 cl-text-muted hover:text-[var(--cl-danger-text)] rounded-control inline-flex items-center justify-center"
           >
-            <Loader2 v-if="unsealing" class="w-3.5 h-3.5 animate-spin" aria-hidden="true" />
-            <span>
-              {{
-                isReadOnly
-                  ? '离线只读模式暂不可拆封'
-                  : note.processing_status === 'processing'
-                    ? '初始化同步中...'
-                    : unsealing
-                      ? '正在拆封...'
-                      : '提前拆封胶囊'
-              }}
-            </span>
+            <Trash2 class="w-3.5 h-3.5" aria-hidden="true" />
           </button>
         </div>
       </div>
-    </div>
 
-    <!-- 卡片主体：常规阅读模式 -->
-    <div v-else class="px-4 sm:px-5 py-4">
+      <!-- 行内操作异常提示条 -->
       <div
-        v-if="note.processing_status === 'processing'"
-        class="cl-alert-info mb-3 inline-flex items-center gap-2 text-xs px-3 py-1.5 rounded-[var(--cl-radius-control)] border"
-      >
-        <Loader2 class="w-3.5 h-3.5 animate-spin" aria-hidden="true" />
-        <span>AI 正在润色与抽取标签、待办...</span>
-      </div>
-
-      <div
-        v-else-if="note.processing_status === 'failed'"
-        class="cl-alert-danger mb-3 flex items-center justify-between flex-wrap gap-2 text-xs px-3 py-2 rounded-[var(--cl-radius-inner)] border"
+        v-if="actionError"
+        role="alert"
+        class="cl-alert-danger mb-3 px-3 py-2 rounded-control border text-xs flex items-center justify-between gap-2"
       >
         <div class="flex items-center gap-1.5 min-w-0">
           <AlertCircle class="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
-          <span class="break-words">{{ note.failure_reason || 'AI 处理失败，原稿已安全留存' }}</span>
+          <span class="break-words">{{ actionError }}</span>
         </div>
         <button
           type="button"
-          @click.stop="handleRetry"
-          :disabled="isReadOnly || retrying || actionBusy"
-          class="cl-btn-secondary cl-touch-target text-xs font-medium px-2.5 py-1 rounded-[var(--cl-radius-control)] inline-flex items-center gap-1 shrink-0"
+          @click.stop="actionError = ''"
+          aria-label="关闭错误提示"
+          class="cl-btn-ghost cl-touch-target md:w-6 md:h-6 shrink-0 rounded-control inline-flex items-center justify-center"
         >
-          <Loader2 v-if="retrying" class="w-3 h-3 animate-spin" aria-hidden="true" />
-          <RotateCcw v-else class="w-3 h-3" aria-hidden="true" />
-          <span>{{ retrying ? '重试中...' : '重试润色' }}</span>
+          <X class="w-3.5 h-3.5" aria-hidden="true" />
         </button>
       </div>
 
-      <div
-        :class="[
-          'relative',
-          isLongContent && !isContentExpanded ? 'max-h-[22rem] overflow-hidden' : '',
-        ]"
-      >
+      <!-- 主体：二次编辑表单 -->
+      <div v-if="isEditing" class="mt-2 p-3.5 sm:p-4 rounded-inner cl-subtle space-y-3.5">
         <div
-          v-if="note.polished_content"
-          class="prose prose-sm cl-prose break-words"
-          v-html="renderedPolishedContent"
-        ></div>
-        <div
-          v-else
-          class="cl-text-secondary text-sm max-w-[var(--cl-measure-prose)] leading-[var(--cl-line-height-body)] whitespace-pre-line break-words [overflow-wrap:anywhere]"
-        >{{ note.raw_content }}</div>
-
-        <div
-          v-if="isLongContent && !isContentExpanded"
-          aria-hidden="true"
-          class="pointer-events-none absolute inset-x-0 bottom-0 h-14"
-          style="background: linear-gradient(to bottom, transparent, var(--cl-surface))"
-        />
-      </div>
-
-      <div v-if="isLongContent" class="mt-2">
-        <button
-          type="button"
-          @click="isContentExpanded = !isContentExpanded"
-          :aria-expanded="isContentExpanded"
-          class="cl-btn-ghost cl-touch-target inline-flex items-center gap-1 px-2.5 py-1 rounded-[var(--cl-radius-control)] text-xs font-medium cl-accent-text"
+          v-if="editError"
+          role="alert"
+          class="cl-alert-danger px-3 py-2 rounded-control border text-xs break-words"
         >
-          <span>{{ isContentExpanded ? '收起正文' : '展开全文' }}</span>
-          <ChevronDown
-            class="w-3.5 h-3.5 transition-transform"
-            :class="{ 'rotate-180': isContentExpanded }"
-            aria-hidden="true"
+          {{ editError }}
+        </div>
+
+        <div>
+          <label :for="`edit-content-${note.id}`" class="block text-xs font-medium cl-text-secondary mb-1.5">
+            正文内容（支持 Markdown）
+          </label>
+          <textarea
+            :id="`edit-content-${note.id}`"
+            v-model="editContent"
+            rows="5"
+            class="w-full px-3.5 py-2.5 cl-input rounded-control text-sm outline-none resize-y leading-relaxed"
+            placeholder="输入笔记正文..."
+          ></textarea>
+        </div>
+
+        <div>
+          <label :for="`edit-tags-${note.id}`" class="block text-xs font-medium cl-text-secondary mb-1.5">
+            标签分类（逗号或空格分隔，如：工作/方案, 会议）
+          </label>
+          <input
+            :id="`edit-tags-${note.id}`"
+            v-model="editTagsStr"
+            type="text"
+            class="w-full min-h-[44px] md:min-h-0 md:h-9 px-3 cl-input rounded-control text-xs outline-none"
+            placeholder="标签分类..."
           />
-        </button>
+        </div>
+
+        <div class="flex items-center flex-wrap gap-1.5" role="group" aria-label="选择心情">
+          <span class="text-xs font-medium cl-text-secondary mr-1">心情：</span>
+          <button
+            v-for="m in MOOD_OPTIONS"
+            :key="m.id"
+            type="button"
+            @click="editMood = editMood === m.id ? '' : m.id"
+            :aria-pressed="editMood === m.id"
+            class="cl-touch-target md:min-h-0 px-2.5 py-1 rounded-pill text-xs font-medium transition-colors inline-flex items-center gap-1"
+            :class="
+              editMood === m.id
+                ? m.badgeClass
+                : 'cl-card-solid cl-text-secondary hover:cl-text'
+            "
+          >
+            <component :is="moodIconFor(m.iconName)" class="w-3 h-3 shrink-0" aria-hidden="true" />
+            <span>{{ m.label }}</span>
+          </button>
+        </div>
+
+        <!-- 提醒待办编辑区 -->
+        <div class="pt-3 border-t cl-border-soft space-y-2.5">
+          <div class="flex items-center justify-between gap-2 flex-wrap">
+            <span class="text-xs font-medium cl-text-secondary inline-flex items-center gap-1.5">
+              <Bell class="w-3.5 h-3.5 cl-accent-text" aria-hidden="true" />
+              <span class="cl-tabular">提醒待办（{{ editReminders.length }}）</span>
+            </span>
+            <button
+              type="button"
+              @click="addDraftReminder"
+              :disabled="saving || editReminders.length >= 20"
+              class="cl-btn-secondary cl-touch-target md:min-h-0 px-2.5 py-1 rounded-control text-xs font-medium cl-accent-text"
+            >
+              + 添加提醒
+            </button>
+          </div>
+
+          <div v-if="editReminders.length === 0" class="text-xs cl-text-muted">
+            暂无提醒待办，点击「+ 添加提醒」可手动设定定时提醒。
+          </div>
+
+          <div v-else class="space-y-2">
+            <div
+              v-for="(rem, idx) in editReminders"
+              :key="rem.localKey"
+              class="p-2.5 rounded-control cl-card-solid space-y-2"
+            >
+              <div class="flex items-center gap-2">
+                <input
+                  v-model="rem.title"
+                  type="text"
+                  maxlength="120"
+                  :aria-label="`第 ${idx + 1} 条提醒标题`"
+                  placeholder="提醒标题（必填）"
+                  class="flex-1 min-w-0 min-h-[44px] md:min-h-0 md:h-9 px-2.5 cl-input rounded-control text-xs outline-none"
+                />
+                <button
+                  type="button"
+                  @click="removeDraftReminder(rem.localKey)"
+                  :disabled="saving"
+                  :aria-label="`移除提醒 ${rem.title || idx + 1}`"
+                  title="移除这条提醒"
+                  class="cl-btn-ghost cl-touch-target md:w-8 md:h-8 shrink-0 rounded-control cl-text-muted hover:text-[var(--cl-danger-text)] inline-flex items-center justify-center"
+                >
+                  <Trash2 class="w-3.5 h-3.5" aria-hidden="true" />
+                </button>
+              </div>
+              <div class="grid grid-cols-1 sm:grid-cols-[1fr_1fr_auto] gap-2 items-end">
+                <div class="space-y-0.5 min-w-0">
+                  <span class="block text-[10px] cl-text-muted">开始 / 提醒时间</span>
+                  <input
+                    v-model="rem.remindAtLocal"
+                    type="datetime-local"
+                    :aria-label="`第 ${idx + 1} 条开始或提醒时间`"
+                    class="w-full min-w-0 min-h-[44px] md:min-h-0 md:h-9 px-2.5 cl-input rounded-control text-xs outline-none font-mono"
+                  />
+                </div>
+                <div class="space-y-0.5 min-w-0">
+                  <div class="flex items-center justify-between gap-1">
+                    <span class="block text-[10px] cl-text-muted">结束时间（可选）</span>
+                    <button
+                      v-if="rem.endAtLocal"
+                      type="button"
+                      @click="rem.endAtLocal = ''"
+                      class="text-[10px] cl-text-muted hover:cl-text"
+                    >
+                      清除
+                    </button>
+                  </div>
+                  <input
+                    v-model="rem.endAtLocal"
+                    type="datetime-local"
+                    :aria-label="`第 ${idx + 1} 条结束时间`"
+                    class="w-full min-w-0 min-h-[44px] md:min-h-0 md:h-9 px-2.5 cl-input rounded-control text-xs outline-none font-mono"
+                  />
+                </div>
+                <SelectMenu
+                  v-model="rem.status"
+                  :options="REMINDER_STATUS_OPTIONS"
+                  :aria-label="`第 ${idx + 1} 条提醒状态`"
+                  size="sm"
+                />
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <div class="flex items-center justify-end gap-2 pt-1">
+          <button
+            type="button"
+            @click="cancelEdit"
+            :disabled="saving"
+            class="cl-btn-secondary cl-touch-target md:min-h-0 px-3.5 py-1.5 rounded-control text-xs font-medium"
+          >
+            取消编辑
+          </button>
+          <button
+            type="button"
+            @click="saveEdit"
+            :disabled="saving"
+            class="cl-btn-primary cl-touch-target md:min-h-0 px-4 py-1.5 rounded-control text-xs font-medium inline-flex items-center gap-1.5"
+          >
+            <Loader2 v-if="saving" class="w-3.5 h-3.5 animate-spin" aria-hidden="true" />
+            <span>{{ saving ? '正在保存...' : '保存修改' }}</span>
+          </button>
+        </div>
       </div>
-    </div>
 
-    <!-- 卡片底部：标签与原稿抽屉触发器 -->
-    <div
-      v-if="!isLocked || (note.tags && note.tags.length > 0)"
-      class="px-4 sm:px-5 py-2.5 cl-card-footer flex items-center justify-between flex-wrap gap-2"
-    >
-      <div class="flex items-center flex-wrap gap-1.5 min-w-0">
-        <button
-          v-for="tag in visibleTags"
-          :key="tag"
-          type="button"
-          @click.stop="handleTagClick(tag)"
-          :title="`#${tag}`"
-          class="cl-touch-target inline-flex items-center gap-1 px-2.5 py-1 md:py-0.5 rounded-[var(--cl-radius-control)] text-xs font-medium cl-subtle cl-text-secondary hover:cl-accent-soft transition-colors max-w-full"
-        >
-          <span class="truncate max-w-[160px]">#{{ tag }}</span>
-        </button>
+      <!-- 主体：时光胶囊封印态 -->
+      <div v-else-if="isLocked" class="py-3">
+        <div class="cl-alert-warning rounded-inner border p-5 text-center space-y-3">
+          <div
+            class="w-9 h-9 mx-auto rounded-inner cl-card-solid flex items-center justify-center"
+            aria-hidden="true"
+          >
+            <Lock class="w-4 h-4" />
+          </div>
+          <div class="space-y-1">
+            <h3 class="text-sm font-semibold">时光胶囊封存中</h3>
+            <p class="text-xs opacity-90 cl-tabular">
+              距离解封还有 <span class="font-semibold">{{ unlockCountdownText }}</span>（{{ formatFullDateTime(note.unlock_at || '') }}）
+            </p>
+          </div>
 
-        <button
-          v-if="hiddenTagsCount > 0"
-          type="button"
-          @click.stop="showAllTags = !showAllTags"
-          :aria-expanded="showAllTags"
-          class="cl-btn-ghost cl-touch-target inline-flex items-center px-2.5 py-1 md:py-0.5 rounded-[var(--cl-radius-control)] text-xs font-medium cl-accent-text cl-tabular"
-        >
-          {{ showAllTags ? '收起标签' : `+${hiddenTagsCount} 更多标签` }}
-        </button>
+          <div
+            v-if="note.processing_status === 'processing'"
+            class="inline-flex items-center gap-1.5 px-3 py-1 rounded-control text-xs cl-card-solid"
+          >
+            <Loader2 class="w-3.5 h-3.5 animate-spin" aria-hidden="true" />
+            <span>正在同步云端版本与润色...</span>
+          </div>
+
+          <div
+            v-if="unsealError"
+            role="alert"
+            class="cl-alert-danger px-3 py-2 rounded-control border text-xs break-words"
+          >
+            {{ unsealError }}
+          </div>
+
+          <div class="pt-0.5 flex justify-center">
+            <button
+              type="button"
+              @click="startUnsealConfirm"
+              :disabled="isReadOnly || note.processing_status === 'processing' || unsealing"
+              class="cl-btn-secondary cl-touch-target md:min-h-0 px-4 py-1.5 rounded-control text-xs font-medium inline-flex items-center gap-1.5"
+            >
+              <Loader2 v-if="unsealing" class="w-3.5 h-3.5 animate-spin" aria-hidden="true" />
+              <span>
+                {{
+                  isReadOnly
+                    ? '离线只读模式暂不可拆封'
+                    : note.processing_status === 'processing'
+                      ? '初始化同步中...'
+                      : unsealing
+                        ? '正在拆封...'
+                        : '提前拆封胶囊'
+                }}
+              </span>
+            </button>
+          </div>
+        </div>
       </div>
 
-      <button
-        v-if="!isLocked"
-        type="button"
-        @click="showRaw = !showRaw"
-        :aria-expanded="showRaw"
-        class="cl-btn-ghost cl-touch-target text-xs cl-text-muted hover:cl-text inline-flex items-center gap-1 px-2.5 py-1 rounded-[var(--cl-radius-control)] shrink-0"
-      >
-        <FileText class="w-3.5 h-3.5" aria-hidden="true" />
-        <span>{{ showRaw ? '收起原稿' : '查看原稿' }}</span>
-        <ChevronDown class="w-3 h-3 transition-transform" :class="{ 'rotate-180': showRaw }" aria-hidden="true" />
-      </button>
+      <!-- 主体：常规阅读模式 -->
+      <div v-else>
+        <div
+          v-if="note.processing_status === 'processing'"
+          class="cl-alert-info mb-3 inline-flex items-center gap-2 text-xs px-3 py-1.5 rounded-control border"
+        >
+          <Loader2 class="w-3.5 h-3.5 animate-spin" aria-hidden="true" />
+          <span>AI 正在润色并整理标签与待办...</span>
+        </div>
+
+        <div
+          v-else-if="note.processing_status === 'failed'"
+          class="cl-alert-danger mb-3 flex items-center justify-between flex-wrap gap-2 text-xs px-3 py-2 rounded-control border"
+        >
+          <div class="flex items-center gap-1.5 min-w-0">
+            <AlertCircle class="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+            <span class="break-words">{{ note.failure_reason || 'AI 处理失败，原稿已安全留存' }}</span>
+          </div>
+          <button
+            type="button"
+            @click.stop="handleRetry"
+            :disabled="isReadOnly || retrying || actionBusy"
+            class="cl-btn-secondary cl-touch-target md:min-h-0 text-xs font-medium px-2.5 py-1 rounded-control inline-flex items-center gap-1 shrink-0"
+          >
+            <Loader2 v-if="retrying" class="w-3 h-3 animate-spin" aria-hidden="true" />
+            <RotateCcw v-else class="w-3 h-3" aria-hidden="true" />
+            <span>{{ retrying ? '重试中...' : '重试润色' }}</span>
+          </button>
+        </div>
+
+        <!-- 正文内容 -->
+        <div
+          :class="[
+            'relative',
+            isLongContent && !isContentExpanded ? 'max-h-[22rem] overflow-hidden' : '',
+          ]"
+        >
+          <div
+            v-if="note.polished_content"
+            class="prose prose-sm cl-prose break-words"
+            v-html="renderedPolishedContent"
+          ></div>
+          <div
+            v-else
+            class="cl-text-secondary text-[14.5px] max-w-[var(--cl-measure-prose)] leading-[var(--cl-line-height-body)] whitespace-pre-line break-words [overflow-wrap:anywhere]"
+          >{{ note.raw_content }}</div>
+
+          <div
+            v-if="isLongContent && !isContentExpanded"
+            aria-hidden="true"
+            class="pointer-events-none absolute inset-x-0 bottom-0 h-16"
+            style="background: linear-gradient(to bottom, transparent, var(--cl-surface))"
+          />
+        </div>
+
+        <div v-if="isLongContent" class="mt-2">
+          <button
+            type="button"
+            @click="isContentExpanded = !isContentExpanded"
+            :aria-expanded="isContentExpanded"
+            class="cl-btn-ghost cl-touch-target md:min-h-0 inline-flex items-center gap-1 px-2 py-1 -ml-2 rounded-control text-xs font-medium cl-accent-text"
+          >
+            <span>{{ isContentExpanded ? '收起正文' : '展开全文' }}</span>
+            <ChevronDown
+              class="w-3.5 h-3.5 transition-transform"
+              :class="{ 'rotate-180': isContentExpanded }"
+              aria-hidden="true"
+            />
+          </button>
+        </div>
+
+        <!-- 内联待办提醒清单（克制的 Things 风格行内清单） -->
+        <div
+          v-if="note.reminders && note.reminders.length > 0"
+          class="mt-3.5 space-y-1.5"
+        >
+          <template v-for="rem in note.reminders" :key="rem.id">
+            <div
+              v-if="rem.status === 'pending'"
+              class="rounded-inner cl-subtle px-3 py-2 flex items-center justify-between gap-2 text-xs"
+              :title="rem.reason || '到期提醒'"
+            >
+              <div class="flex items-center gap-2 min-w-0 flex-1">
+                <button
+                  type="button"
+                  @click.stop="handleCompleteReminder(rem.id)"
+                  :disabled="isReadOnly || isReminderBusy(rem.id)"
+                  :aria-label="`标记待办「${rem.title}」已完成`"
+                  :title="isReadOnly ? '离线只读模式下暂不可修改' : '标记完成'"
+                  class="cl-touch-target md:w-5 md:h-5 rounded-full shrink-0 inline-flex items-center justify-center cl-text-muted hover:cl-accent-text transition-colors"
+                >
+                  <Loader2
+                    v-if="isReminderActionBusy(rem.id, 'complete')"
+                    class="w-3.5 h-3.5 animate-spin cl-accent-text"
+                    aria-hidden="true"
+                  />
+                  <Circle v-else class="w-4 h-4" aria-hidden="true" />
+                </button>
+                <span class="font-medium cl-text break-words [overflow-wrap:anywhere] min-w-0">
+                  {{ rem.title }}
+                </span>
+              </div>
+
+              <div class="flex items-center gap-1.5 shrink-0">
+                <span
+                  class="text-[11px] cl-tabular inline-flex items-center gap-1 font-medium"
+                  :style="{ color: isReminderExpired(rem) ? 'var(--cl-danger-text)' : rem.end_at ? 'var(--cl-accent-text)' : 'var(--cl-warning-text)' }"
+                >
+                  <Bell class="w-3 h-3 shrink-0" aria-hidden="true" />
+                  <span>{{ formatReminderSpan(rem) }}</span>
+                </span>
+                <button
+                  type="button"
+                  @click.stop="handleCancelReminder(rem.id)"
+                  :disabled="isReadOnly || isReminderBusy(rem.id)"
+                  :aria-label="`取消待办「${rem.title}」`"
+                  :title="isReadOnly ? '离线只读模式下暂不可修改' : '取消待办'"
+                  class="cl-btn-ghost cl-touch-target md:w-6 md:h-6 rounded-control inline-flex items-center justify-center cl-text-muted hover:text-[var(--cl-danger-text)]"
+                >
+                  <Loader2
+                    v-if="isReminderActionBusy(rem.id, 'cancel')"
+                    class="w-3.5 h-3.5 animate-spin"
+                    aria-hidden="true"
+                  />
+                  <X v-else class="w-3.5 h-3.5" aria-hidden="true" />
+                </button>
+              </div>
+            </div>
+
+            <div
+              v-else-if="rem.status === 'completed' || rem.status === 'cancelled'"
+              class="rounded-inner px-3 py-1.5 flex items-center justify-between gap-2 text-xs cl-text-muted"
+              :title="rem.status === 'completed' ? '已完成待办，可点击恢复' : '已取消待办，可点击恢复'"
+            >
+              <div class="flex items-center gap-2 min-w-0 flex-1">
+                <Check
+                  v-if="rem.status === 'completed'"
+                  class="w-3.5 h-3.5 cl-accent-text shrink-0"
+                  aria-hidden="true"
+                />
+                <span v-else class="w-3.5 h-3.5 inline-flex items-center justify-center shrink-0">—</span>
+                <span class="line-through break-words [overflow-wrap:anywhere]">
+                  {{ rem.title }}<template v-if="rem.status === 'cancelled'">（已取消）</template>
+                </span>
+              </div>
+              <button
+                type="button"
+                @click.stop="handleReopenReminder(rem.id)"
+                :disabled="isReadOnly || isReminderBusy(rem.id)"
+                :aria-label="`恢复待办「${rem.title}」为未完成`"
+                :title="isReadOnly ? '离线只读模式下暂不可修改' : '恢复为未完成'"
+                class="cl-btn-ghost cl-touch-target md:w-6 md:h-6 rounded-control shrink-0 inline-flex items-center justify-center hover:cl-text"
+              >
+                <Loader2
+                  v-if="isReminderActionBusy(rem.id, 'reopen')"
+                  class="w-3 h-3 animate-spin"
+                  aria-hidden="true"
+                />
+                <RotateCcw v-else class="w-3 h-3" aria-hidden="true" />
+              </button>
+            </div>
+          </template>
+        </div>
+
+        <!-- 静谧底栏：标签 + 按需原稿切换（仅在有标签或需要查看原稿时克制呈现） -->
+        <div
+          v-if="hasFooterRow"
+          class="mt-3.5 pt-2.5 border-t cl-border-soft flex items-center justify-between flex-wrap gap-2"
+        >
+          <div class="flex items-center flex-wrap gap-1.5 min-w-0">
+            <button
+              v-for="tag in visibleTags"
+              :key="tag"
+              type="button"
+              @click.stop="handleTagClick(tag)"
+              :title="`#${tag}`"
+              class="cl-touch-target md:min-h-0 inline-flex items-center px-2 py-0.5 rounded-pill text-[11px] font-medium cl-subtle cl-text-secondary hover:cl-accent-soft transition-colors max-w-full"
+            >
+              <span class="truncate max-w-[160px]">#{{ tag }}</span>
+            </button>
+
+            <button
+              v-if="hiddenTagsCount > 0"
+              type="button"
+              @click.stop="showAllTags = !showAllTags"
+              :aria-expanded="showAllTags"
+              class="cl-btn-ghost cl-touch-target md:min-h-0 inline-flex items-center px-2 py-0.5 rounded-pill text-[11px] font-medium cl-accent-text cl-tabular"
+            >
+              {{ showAllTags ? '收起标签' : `+${hiddenTagsCount}` }}
+            </button>
+          </div>
+
+          <button
+            v-if="showRawToggle"
+            type="button"
+            @click="showRaw = !showRaw"
+            :aria-expanded="showRaw"
+            class="cl-btn-ghost cl-touch-target md:min-h-0 text-[11px] cl-text-muted hover:cl-text inline-flex items-center gap-1 px-2 py-0.5 rounded-control shrink-0 ml-auto"
+          >
+            <FileText class="w-3 h-3" aria-hidden="true" />
+            <span>{{ showRaw ? '收起原稿' : '原稿' }}</span>
+          </button>
+        </div>
+      </div>
     </div>
 
     <!-- 原稿抽屉 -->
     <div
-      v-if="showRaw && !isLocked"
+      v-if="showRaw && !isLocked && !isEditing"
       class="px-4 sm:px-5 py-3 cl-subtle border-t cl-border-soft text-xs cl-text-secondary"
     >
-      <div class="font-medium cl-text-muted mb-1.5">原始记录</div>
+      <div class="text-[11px] font-medium cl-text-muted mb-1">原始记录</div>
       <pre class="whitespace-pre-wrap font-mono text-xs cl-text-secondary leading-relaxed break-words [overflow-wrap:anywhere]">{{ note.raw_content }}</pre>
     </div>
   </article>
@@ -534,26 +545,52 @@ import {
   AlertCircle,
   Bell,
   Check,
-  CheckCircle,
   ChevronDown,
-  Clock,
+  Circle,
+  CircleDot,
+  CloudRain,
   Copy,
   FileText,
   Loader2,
   Lock,
   LockOpen,
+  Moon,
   Pencil,
   RotateCcw,
+  Sparkles,
+  Sun,
   Trash2,
   X,
-  XCircle,
+  Zap,
 } from 'lucide-vue-next';
 import { getApiErrorMessage, Note, Reminder } from '../api/client';
 import { useNotesStore } from '../stores/notes';
 import { useUiStore } from '../stores/ui';
-import { getMoodMeta, MOOD_OPTIONS } from '../utils/moods';
+import { getMoodMeta, MOOD_OPTIONS, MoodIconName } from '../utils/moods';
 import { copyTextToClipboard } from '../utils/clipboard';
+import { formatReminderRange, isReminderExpired } from '../utils/calendarLayout';
 import { renderSafeMarkdown } from '../utils/markdown';
+import MoodBadge from './ui/MoodBadge.vue';
+import SelectMenu from './ui/SelectMenu.vue';
+
+const REMINDER_STATUS_OPTIONS = [
+  { value: 'pending', label: '待完成' },
+  { value: 'completed', label: '已完成' },
+  { value: 'cancelled', label: '已取消' },
+];
+
+const MOOD_ICON_MAP: Record<MoodIconName, typeof Sun> = {
+  sun: Sun,
+  zap: Zap,
+  'cloud-rain': CloudRain,
+  sparkles: Sparkles,
+  moon: Moon,
+  'circle-dot': CircleDot,
+};
+
+function moodIconFor(name: MoodIconName) {
+  return MOOD_ICON_MAP[name] || CircleDot;
+}
 
 const MAX_VISIBLE_TAGS = 5;
 const LONG_CONTENT_CHAR_LIMIT = 600;
@@ -605,6 +642,19 @@ const visibleTags = computed(() => {
 const hiddenTagsCount = computed(() => {
   const total = (props.note.tags || []).length;
   return total > MAX_VISIBLE_TAGS ? total - MAX_VISIBLE_TAGS : 0;
+});
+
+const showRawToggle = computed(() => {
+  if (isLocked.value) return false;
+  const polished = (props.note.polished_content || '').trim();
+  const raw = (props.note.raw_content || '').trim();
+  if (!raw) return false;
+  // 正文与原稿一致且无 AI 润色差异时，无需在每条短记事下多占一行「原稿」按钮
+  return Boolean(polished && polished !== raw);
+});
+
+const hasFooterRow = computed(() => {
+  return visibleTags.value.length > 0 || showRawToggle.value;
 });
 
 const isLongContent = computed(() => {
@@ -704,6 +754,10 @@ function isReminderActionBusy(remId: string, action: 'complete' | 'cancel' | 're
   return busyReminderActionMap[remId] === action;
 }
 
+function formatReminderSpan(rem: Reminder): string {
+  return formatReminderRange(rem, { showDate: true });
+}
+
 function startDeleteConfirm() {
   if (isReadOnly.value || actionBusy.value) return;
   actionError.value = '';
@@ -711,7 +765,7 @@ function startDeleteConfirm() {
     title: '确认删除笔记',
     message: '删除后这条笔记及其关联待办提醒将无法恢复。',
     confirmLabel: '确认删除笔记',
-    cancelLabel: '取消',
+    cancelLabel: '保留笔记',
     variant: 'danger',
     onConfirm: async () => {
       actionBusy.value = true;
@@ -735,6 +789,10 @@ interface DraftReminder {
   remindAtLocal: string;
   initialRemindAtLocal: string;
   originalRemindAt: string;
+  originalStartAt: string;
+  endAtLocal: string;
+  initialEndAtLocal: string;
+  originalEndAt: string;
   status: Reminder['status'];
   notification_status: Reminder['notification_status'];
   reason?: string;
@@ -771,14 +829,20 @@ function startEdit() {
   editTagsStr.value = (props.note.tags || []).join(', ');
   editMood.value = props.note.mood || '';
   editReminders.value = (props.note.reminders || []).map((r, idx) => {
-    const localVal = toDatetimeLocalValue(r.remind_at);
+    const startSource = r.start_at || r.remind_at;
+    const localVal = toDatetimeLocalValue(startSource);
+    const endLocalVal = r.end_at ? toDatetimeLocalValue(r.end_at) : '';
     return {
       localKey: r.id || `existing_${idx}_${Date.now()}`,
       id: r.id || '',
       title: r.title || '',
       remindAtLocal: localVal,
       initialRemindAtLocal: localVal,
-      originalRemindAt: r.remind_at || '',
+      originalRemindAt: r.remind_at || startSource || '',
+      originalStartAt: r.start_at || '',
+      endAtLocal: endLocalVal,
+      initialEndAtLocal: endLocalVal,
+      originalEndAt: r.end_at || '',
       status: r.status || 'pending',
       notification_status: r.notification_status || 'pending',
       reason: r.reason,
@@ -802,6 +866,10 @@ function addDraftReminder() {
     remindAtLocal: defaultReminderLocalValue(),
     initialRemindAtLocal: '',
     originalRemindAt: '',
+    originalStartAt: '',
+    endAtLocal: '',
+    initialEndAtLocal: '',
+    originalEndAt: '',
     status: 'pending',
     notification_status: 'pending',
   });
@@ -841,15 +909,49 @@ async function saveEdit() {
       editError.value = `第 ${i + 1} 条提醒「${title}」时间格式无效`;
       return;
     }
+    const startUnchanged = Boolean(draft.id && draft.remindAtLocal === draft.initialRemindAtLocal);
     const remindAtIso =
-      draft.id && draft.remindAtLocal === draft.initialRemindAtLocal && draft.originalRemindAt
+      startUnchanged && draft.originalRemindAt
         ? draft.originalRemindAt
         : parsedDate.toISOString();
+    const preservedStartAt =
+      startUnchanged && draft.originalStartAt
+        ? draft.originalStartAt
+        : parsedDate.toISOString();
+    const effectiveStartMs = Date.parse(preservedStartAt);
+
+    let endAtIso = '';
+    if (draft.endAtLocal) {
+      const parsedEnd = new Date(draft.endAtLocal);
+      if (Number.isNaN(parsedEnd.getTime())) {
+        editError.value = `第 ${i + 1} 条提醒「${title}」结束时间格式无效`;
+        return;
+      }
+      const refStartMs = Number.isNaN(effectiveStartMs) ? parsedDate.getTime() : effectiveStartMs;
+      if (parsedEnd.getTime() < refStartMs) {
+        editError.value = `第 ${i + 1} 条提醒「${title}」结束时间不能早于开始时间`;
+        return;
+      }
+      if (parsedEnd.getTime() > refStartMs) {
+        endAtIso =
+          draft.id && draft.endAtLocal === draft.initialEndAtLocal && draft.originalEndAt
+            ? draft.originalEndAt
+            : parsedEnd.toISOString();
+      }
+    }
+
+    const startAtOut = endAtIso
+      ? preservedStartAt
+      : startUnchanged && draft.originalStartAt
+        ? draft.originalStartAt
+        : undefined;
 
     remindersPayload.push({
       id: draft.id,
       title,
       remind_at: remindAtIso,
+      ...(startAtOut ? { start_at: startAtOut } : {}),
+      ...(endAtIso ? { end_at: endAtIso } : {}),
       status: draft.status,
       notification_status: draft.notification_status,
       ...(draft.reason ? { reason: draft.reason } : {}),

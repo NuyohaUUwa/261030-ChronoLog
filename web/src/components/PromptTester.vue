@@ -9,7 +9,7 @@
       <div
         role="tablist"
         aria-label="大模型与提示词管理选项卡"
-        class="inline-flex items-center flex-wrap gap-1 rounded-inner cl-subtle p-1 border cl-border-soft"
+        class="inline-flex items-center flex-wrap gap-0.5 rounded-inner cl-subtle p-0.5"
       >
         <button
           v-for="(tab, idx) in TABS"
@@ -23,10 +23,10 @@
           :tabindex="activeTab === tab.id ? 0 : -1"
           @click="activeTab = tab.id"
           @keydown="onTabKeydown($event, idx)"
-          class="cl-touch-target sm:min-h-[32px] px-2.5 py-1.5 rounded-control text-xs font-medium transition-colors"
+          class="cl-touch-target sm:min-h-0 sm:h-8 px-2.5 rounded-control text-xs font-medium transition-all"
           :class="
             activeTab === tab.id
-              ? 'cl-card-solid cl-accent-text shadow-sm'
+              ? 'cl-card-solid cl-text'
               : 'cl-text-muted hover:cl-text'
           "
         >

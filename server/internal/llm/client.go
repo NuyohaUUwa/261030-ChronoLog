@@ -171,12 +171,12 @@ func buildMockReviewMarkdown(userPrompt string) string {
 		buf.WriteString("> " + statsLine + "\n\n")
 	}
 
-	sectionTitle := "核心进展"
+	sectionTitle := "核心成果与交付"
 	switch templateLabel {
 	case "每日总结":
-		sectionTitle = "今日脉络"
+		sectionTitle = "今日关键推进与收获"
 	case "个人复盘":
-		sectionTitle = "阶段收获与观察"
+		sectionTitle = "关键收获与高光（Keep）"
 	}
 	buf.WriteString("## " + sectionTitle + "\n")
 	if len(noteBullets) > 0 {
@@ -202,27 +202,26 @@ func buildMockReviewMarkdown(userPrompt string) string {
 		buf.WriteString("- " + fallback + "\n")
 	}
 
-	buf.WriteString("\n## 待办与后续重点\n")
 	if len(completedList) > 0 {
-		buf.WriteString("**已完成**\n")
+		buf.WriteString("\n## 已完成闭环\n")
 		for _, item := range completedList {
 			buf.WriteString("- [x] " + item + "\n")
 		}
-		buf.WriteString("\n")
 	}
+
+	buf.WriteString("\n## 下一步行动清单\n")
 	if len(pendingList) > 0 {
-		buf.WriteString("**待推进**\n")
 		for _, item := range pendingList {
-			buf.WriteString("- [ ] " + item + "\n")
+			buf.WriteString("- [ ] 优先推进：" + item + "\n")
 		}
-	}
-	if len(completedList) == 0 && len(pendingList) == 0 {
-		buf.WriteString("- 本周期暂无关联待办项，可结合上述记录安排下一步行动。\n")
+	} else {
+		buf.WriteString("- [ ] 回顾本周期核心记录，为下一阶段设定 1-3 个带起止时间的关键待办\n")
+		buf.WriteString("- [ ] 清理未收口事项，并保持每日简短记录节奏\n")
 	}
 
 	if customReq != "" {
-		buf.WriteString("\n## 特别关注\n")
-		buf.WriteString("- 已按补充要求整理：" + customReq + "\n")
+		buf.WriteString("\n## 特别关注视角\n")
+		buf.WriteString("- 已围绕补充焦点展开梳理：" + customReq + "\n")
 	}
 
 	return strings.TrimSpace(buf.String())
@@ -505,6 +504,8 @@ type rawAIOutput struct {
 	Reminders       *[]struct {
 		Title    string `json:"title"`
 		RemindAt string `json:"remind_at"`
+		StartAt  string `json:"start_at"`
+		EndAt    string `json:"end_at"`
 		Reason   string `json:"reason"`
 	} `json:"reminders"`
 }
@@ -582,10 +583,30 @@ func ParseAIResponse(raw string) (*Result, error) {
 				return nil, errors.New("提醒时间必须为带偏移量的 RFC3339")
 			}
 
+			startAtOut := ""
+			endAtOut := ""
+			startRef := parsedTime
+			if rawStart := strings.TrimSpace(r.StartAt); rawStart != "" {
+				if st, errStart := time.Parse(time.RFC3339, rawStart); errStart == nil {
+					startAtOut = st.Format(time.RFC3339)
+					startRef = st
+				}
+			}
+			if rawEnd := strings.TrimSpace(r.EndAt); rawEnd != "" {
+				if et, errEnd := time.Parse(time.RFC3339, rawEnd); errEnd == nil && et.After(startRef) {
+					if startAtOut == "" {
+						startAtOut = startRef.Format(time.RFC3339)
+					}
+					endAtOut = et.Format(time.RFC3339)
+				}
+			}
+
 			reminders = append(reminders, storage.Reminder{
 				ID:                 storage.GenerateReminderID(), // 强制由服务端生成全局唯一 ID
 				Title:              title,
 				RemindAt:           parsedTime.Format(time.RFC3339),
+				StartAt:            startAtOut,
+				EndAt:              endAtOut,
 				Status:             "pending", // 强制初始化，禁止大模型指定 completed
 				NotificationStatus: "pending", // 强制初始化，禁止大模型指定 sent
 				Reason:             strings.TrimSpace(r.Reason),

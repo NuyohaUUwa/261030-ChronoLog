@@ -215,9 +215,9 @@ export const useNotesStore = defineStore('notes', {
           updated_at: nowIso,
           raw_content: rawContent,
           processing_status: status,
-          tags: [],
+          tags: options?.tags ? [...options.tags] : [],
           reminders: [],
-          polished_content: '',
+          polished_content: status === 'ready' ? rawContent.trim() : '',
           unlock_at: options?.unlock_at || undefined,
           mood: options?.mood || undefined,
         };
@@ -229,13 +229,12 @@ export const useNotesStore = defineStore('notes', {
 
       if (status === 'processing') {
         this.startPollingNote(newId);
-      } else if (resData.deduplicated && existingIdx === -1) {
-        void this.refreshNote(newId);
+      } else if (existingIdx === -1) {
+        void this.refreshNote(newId).catch(() => {});
       }
 
       const calendarStore = useCalendarStore();
-      calendarStore.fetchSummary();
-      calendarStore.fetchHeatmap();
+      calendarStore.refreshAllLinkedStats();
     },
 
     async syncOutboxDrafts() {
@@ -656,8 +655,7 @@ export const useNotesStore = defineStore('notes', {
       }
 
       const calendarStore = useCalendarStore();
-      calendarStore.fetchSummary();
-      calendarStore.fetchHeatmap();
+      calendarStore.refreshAllLinkedStats();
     },
 
     async completeReminder(noteId: string, remId: string) {
