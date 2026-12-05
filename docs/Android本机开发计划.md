@@ -1,6 +1,6 @@
 # Android 本机开发计划
 
-更新：2026-11-20。按照最新规划，Android 移动端开发处于 **阶段三**；本文维护移动端原生适配范围与实际操作步骤；状态统一在 [进度表](开发实施状态.md)。核心闭环（A01–A03）及候选增强（A-E01–A-E04，提交 `59fe61f` / `8818401` / `5ae715e`）均已完成编码、双 APK 签名构建及真机 USB 闭环实测（Vivo V2509A / `10AFA40H2B002QN`，Debug APK 对接本机隔离 mock 后端）；`app-release.apk` 对接正式服的实装验证待本轮修订部署 N100 后按需执行。
+更新：2026-12-05。按照最新规划，Android 移动端当前版本 **`v1.2.0`（`versionCode=3`）**，本文维护移动端原生适配范围与实际操作步骤；状态统一在 [进度表](开发实施状态.md)。日常发布默认仅产出并交付签名 Release APK（`app-release.apk`），不再交付实体机 USB 联调包；本机联调统一通过 **MuMu 模拟器** 执行（`android:apk:debug` 脚本仅作 MuMu 连本机 mock 调试备用）。
 
 ## 首包与后续边界
 
@@ -44,27 +44,26 @@ adb devices -l
 - **API、网络安全与 CORS**：Web 运行时默认保持 `/api/v1`；Android 原生（`Capacitor.isNativePlatform()`）优先读取 `VITE_API_BASE_URL`，Debug 未配置时默认 `http://127.0.0.1:18080/api/v1`（经 `adb reverse` 映射至 Windows 8080），Release 模式未配置则拒绝回退（绝不回退 N100/正式域名）。`web/android/app/src/debug/` 配置专属 `network_security_config.xml` 仅放行 `127.0.0.1`/`localhost` 明文，Release 默认全 HTTPS。服务端 `allowed_origins` 与 `config/config.example.yaml` 已对齐放行 `https://localhost`、`http://localhost`、`capacitor://localhost` 并拒绝白名单外 Origin。
 - **断连明确提示（PT-03）**：`web/src/api/client.ts` 统一识别无响应/断网/超时错误并提示“无法连接到服务端，请检查本机服务与 USB 端口映射或网络连接”，覆盖登录页、笔记流、快录提交与编辑场景；401 失效跳转改用 Vue Router `router.replace('/login')`。
 
-## 构建和最少检查（A03·已完成）
+## 构建和调试（MuMu 模拟器 + 默认 Release 签名交付）
 
-以下为 2026-11-18 实测通过的构建与真机联调命令（PowerShell 从项目根目录开始，先按 [Windows 指南](Windows本机开发指南.md) 启动本机 8080 mock Go 服务）：
+日常发包默认仅产出正式签名 Release APK（`web/android/app/build/outputs/apk/release/app-release.apk`）：
 
 ```powershell
 Set-Location web
-npm ci
-npm run build
-npm run android:sync:debug
-Set-Location android
-.\gradlew.bat assembleDebug --no-daemon
-$adb = Join-Path $env:ANDROID_HOME 'platform-tools/adb.exe'
-& $adb devices -l
-# 仅有一台已授权设备时执行；多设备必须增加 -s 指定设备
-& $adb reverse tcp:18080 tcp:8080
-& $adb install -r app/build/outputs/apk/debug/app-debug.apk
-# 完成设备检查后移除映射
-& $adb reverse --remove tcp:18080
+npm run android:apk:release
 ```
 
-2026-11-18 真机实测（`10AFA40H2B002QN` / Vivo V2509A / Android 16）：已验证冷启动、注册/登录、快录保存、刷新查看、401 跳转及断开 `adb reverse` 后三处明确断连提示，随后已清理端口映射与临时服务。
+如需在本机 **MuMu 模拟器** 中对接本机 8080 mock Go 服务进行联调（按需使用保留的 Debug 脚本）：
+
+```powershell
+Set-Location web
+npm run android:apk:debug
+adb connect 127.0.0.1:16384
+adb reverse tcp:18080 tcp:8080
+adb install -r android/app/build/outputs/apk/debug/app-debug.apk
+# 调试结束后移除端口映射
+adb reverse --remove tcp:18080
+```
 
 ## 候选增强（A-E01 ~ A-E04·已完成编码、双包构建签名与离线模拟核验）
 
@@ -82,6 +81,6 @@ npm run android:apk:release  # 内嵌 https://chronolog.uufang.space/api/v1 -> a
 npm run build:android:apks   # 依次分步构建 Debug 与 Release 双包
 ```
 
-2026-11-20 真机实测（`10AFA40H2B002QN` / Vivo V2509A / `app-debug.apk` 4,535,663 B）：已在隔离本机 mock 后端（`127.0.0.1:18098` 经 `adb reverse tcp:18080 tcp:18098`）完整跑通冷启动、`ChronoLogNative` 桥接注册、账号注册与 `chronolog_cache_v2_` 双维缓存、`aurora`/`midnight` 原生状态栏底色与亮暗图标联动、断连 `PT-03` + 只读缓存 + 离线草稿箱保存与恢复联网一键同步、`chronolog_reminders` 原生通知栏弹出及 `chronolog://note?note_id=...` 冷/热启动深链直达（0 未捕获 JS 异常，测试后已清理端口映射与临时后端；详见 [增强功能评审与测试记录](增强功能评审与测试记录.md)）。`app-release.apk` 对接线上 N100 的实装测试待本轮修订上线后按需补验。
+2026-12-05 版本升级至 `versionCode=3`、`versionName="1.2.0"`，新增原生 `shareMarkdownFile`（`FileProvider` + `Intent.ACTION_SEND`）导出复盘 Markdown 及大日历返回键层级适配；历史阶段三实测与 MuMu Android 15 模拟器验收结论统一归档在 [开发实施状态](开发实施状态.md)。
 
 环境变化时更新实际版本和路径；工程建立后将规划命令核实为真实命令；交付时同步进度表与验证记录。不要再维护第二份勾选进度清单。

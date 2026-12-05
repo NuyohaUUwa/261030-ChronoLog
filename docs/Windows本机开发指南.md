@@ -1,6 +1,6 @@
 # ChronoLog Windows 本机开发指南
 
-更新：2026-11-18。已有 server、web、Android（Capacitor）工程、配置加载器及应用测试。PowerShell 在项目根目录执行以下命令；不连接 N100。
+更新：2026-12-05。当前版本 **`v1.2.0`**（`versionCode 3`）。已有 server、web、Android（Capacitor）工程、配置加载器及应用测试。PowerShell 在项目根目录执行以下命令；不连接 N100。
 
 ## 首次配置
 
@@ -39,22 +39,28 @@ npm run dev
 
 server 目录运行 go test -count=1 -p 1 -tags dev ./...；web 目录运行 npm run build（包含类型检查）。登录、保存、刷新查看、跨账号隔离、AI 失败保留原稿是核心检查。数据恢复实证运行 powershell -ExecutionPolicy Bypass -File scripts/verify-backup-restore.ps1。手机端不重复整套后端验证。
 
-## Android Debug 构建与 USB 联调
+## Android 签名构建与 MuMu 模拟器调试
 
-工程已接入 Capacitor 8.6.2 + Gradle 9.1.0 + AGP 9.0.1（`compileSdk/targetSdk=36`，兼容 `JAVA_HOME` 指向的 JBR OpenJDK 25.0.4）。WebView Origin 为 `https://localhost`（已与服务端 `allowed_origins` 默认白名单对齐），原生 Debug 默认请求 `http://127.0.0.1:18080/api/v1`（可通过 `VITE_API_BASE_URL` 覆盖，不回退 N100）。
+工程已接入 Capacitor 8.6.2 + Gradle 9.1.0 + AGP 9.0.1（`compileSdk/targetSdk=36`，兼容 `JAVA_HOME` 指向的 JBR OpenJDK 25.0.4）。WebView Origin 为 `https://localhost`（已与服务端 `allowed_origins` 默认白名单对齐）。
 
-先按上方“本机运行”启动本机 8080 mock Go 服务，再在项目根目录执行：
+- **日常发包默认仅产出正式签名 Release APK**（不再默认交付实体机 USB 联调 Debug 包）：
 
 ```powershell
 Set-Location web
-npm run android:sync:debug
-Set-Location android
-.\gradlew.bat assembleDebug --no-daemon
-# 产物：web/android/app/build/outputs/apk/debug/app-debug.apk
-adb devices -l
+npm run android:apk:release
+# 产物：web/android/app/build/outputs/apk/release/app-release.apk
+```
+
+- **本机调试统一使用 MuMu 模拟器**（如需在 MuMu 模拟器中对接本机 8080 mock Go 服务，仍保留 `android:apk:debug` 脚本供按需编译并通过 `adb reverse` 映射端口）：
+
+```powershell
+Set-Location web
+npm run android:apk:debug
+# 连接 MuMu 模拟器（常见端口 127.0.0.1:16384）并映射端口
+adb connect 127.0.0.1:16384
 adb reverse tcp:18080 tcp:8080
-adb install -r app/build/outputs/apk/debug/app-debug.apk
-# 联调结束后移除端口映射
+adb install -r android/app/build/outputs/apk/debug/app-debug.apk
+# 调试结束后移除端口映射
 adb reverse --remove tcp:18080
 ```
 
@@ -70,7 +76,7 @@ Env > YAML > 默认值。ADMIN_SETUP_KEY 对应 auth.admin_setup_key。AI_MODE �
 
 正式部署遵循 [部署与运维](部署与运维.md)。Windows 构建前端并内嵌，交叉编译 linux/amd64，提交源码和发布分支，N100 通过 Git 拉取固定版本。日常禁止随意连接 N100，历史地址与既往授权不是新任务许可。
 
-Android 首包保持 Debug APK + 本机后端方式，按用户要求只做一次可用设备的安装、启动和登录／保存／查看；无手机则交付产物并说明未实测，不增加离线缓存或完整兼容性门槛。
+Android 日常交付仅产出正式签名 Release APK；本机联调统一使用 MuMu 模拟器，不再维护实体机 USB 联调包交付流程。
 
 ## 文档同步
 
